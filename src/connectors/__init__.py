@@ -1,6 +1,11 @@
-"""Connectors - Framework-agnostic data collectors for Reddit, Telegram, YouTube, Twitter, Google Trends, and GNews."""
+"""Connectors - framework-agnostic data collectors behind one source guard.
 
-__version__ = "0.1.0"
+Subpackages: reddit, arctic_shift, telegram, youtube, twitter, pytrends, gnews,
+marketaux, polymarket, yahoo, coingecko, polygon, finnhub, alphavantage,
+exchangerate, fear_greed, sp500, sec, congress. `common` holds the guard.
+"""
+
+__version__ = "0.2.0"
 
 # Import common utilities so they're available at package level
 from connectors.common import (

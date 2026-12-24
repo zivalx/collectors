@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "connectors"
-version = "0.1.0"
-description = "Framework-agnostic data collectors for Reddit, Telegram, YouTube, Twitter, Google Trends, GNews, and Polymarket"
+version = "0.2.0"
+description = "Framework-agnostic data collectors with a shared source guard: Reddit, Arctic Shift, Telegram, YouTube, Twitter, Google Trends, GNews, MarketAux, Polymarket, Yahoo, CoinGecko, Polygon, Finnhub, Alpha Vantage, ExchangeRate-API, Fear & Greed, S&P 500, SEC EDGAR and US Congress disclosures"
 authors = [{name = "Your Name", email = "your.email@example.com"}]
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
-keywords = ["data-collection", "reddit", "telegram", "youtube", "twitter", "google-trends", "gnews", "news-api", "scraping", "polymarket", "prediction-markets"]
+keywords = ["data-collection", "reddit", "telegram", "youtube", "twitter", "google-trends", "gnews", "news-api", "scraping", "polymarket", "prediction-markets", "arctic-shift", "marketaux", "yahoo-finance", "coingecko", "polygon", "finnhub", "alphavantage", "exchange-rates", "fear-and-greed", "sp500", "sec", "edgar", "congress", "circuit-breaker"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
@@ -71,6 +71,9 @@ all = [
     "mlx-whisper>=0.4.0; platform_system == 'Darwin' and platform_machine == 'arm64'",
     "pytrends>=4.9.0",
     "pandas>=2.0.0",
+    "yfinance>=0.2.66",
+    "edgartools>=3.0.0",
+    "pypdf>=5.0",
 ]
 dev = [
     "pytest>=7.4.0",

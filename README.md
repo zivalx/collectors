@@ -1,6 +1,6 @@
 # Connectors
 
-Framework-agnostic data collectors for Reddit, Telegram, YouTube, Twitter, Google Trends (PyTrends), and GNews.
+Framework-agnostic data collectors for social, news, market and filing sources, behind one [source guard](#source-guard). See [Connectors](#connectors) for the list and [CHANGELOG.md](CHANGELOG.md) for releases.
 
 **Use this library to collect social media data from your own applications.** Pass in channels, subreddits, and keywords dynamically - credentials stay separate from collection targets.
 
@@ -46,6 +46,15 @@ posts = await collect_for_user(["python", "programming"])
 
 ## Installation
 
+Pin a release tag:
+
+```bash
+pip install "connectors @ git+https://github.com/zivalx/collectors@v0.2.0"
+
+# with extras
+pip install "connectors[reddit,yahoo-bulk,sec,congress] @ git+https://github.com/zivalx/collectors@v0.2.0"
+```
+
 ```bash
 # Install specific connectors
 pip install connectors[reddit]
@@ -59,6 +68,151 @@ git clone https://github.com/yourusername/connectors
 cd connectors
 pip install -e .[all,dev]
 ```
+
+## Connectors
+
+The source name is what `.source` on an error and `source_statuses()` report.
+
+| Package (`connectors.…`) | Entry points | Source name | Extra |
+|---|---|---|---|
+| `reddit` | `RedditCollector` (asyncpraw, not breaker-guarded); `RedditOAuthClient` | `reddit` | `reddit` (collector only) |
+| `arctic_shift` | `ArcticShiftClient` | `arctic_shift` | |
+| `telegram` | `TelegramCollector` (not breaker-guarded) | `telegram` | `telegram` |
+| `youtube` | `YouTubeCollector` (not breaker-guarded) | `youtube` | `youtube` |
+| `pytrends` | `PyTrendsCollector` (not breaker-guarded) | `pytrends` | `pytrends` |
+| `twitter` | `TwitterCollector` | `twitter` | |
+| `gnews` | `GNewsCollector` | `gnews` | |
+| `marketaux` | `MarketauxClient` | `marketaux` | |
+| `polymarket` | `PolymarketCollector`; `gamma_client.GammaClient`, `clob_client.CLOBClient` | `polymarket` | |
+| `yahoo` | `YahooClient`; `download_closes` | `yahoo` | `yahoo-bulk` (`download_closes` only) |
+| `coingecko` | `CoinGeckoClient` | `coingecko` | |
+| `polygon` | `PolygonClient` | `polygon` | |
+| `finnhub` | `FinnhubClient` | `finnhub` | |
+| `alphavantage` | `AlphaVantageClient` | `alphavantage` | |
+| `exchangerate` | `ExchangeRateClient` | `exchangerate` | |
+| `fear_greed` | `CnnFearGreedClient`, `AlternativeMeClient` | `cnn_fear_greed`, `alternative_me` | |
+| `sp500` | `fetch_sp500_constituents` | `wikipedia` | |
+| `sec` | `SecClient`; `recent_filings` | `sec` | `sec` (`recent_filings` only) |
+| `congress` | `HouseClient`, `SenateSession` | `congress_house`, `congress_senate` | `congress` (House PDFs) |
+
+`connectors[all]` installs every extra. The market, reference, filing and archive
+clients have no collector wrapper: they return typed records or raise.
+
+```python
+from connectors.yahoo import YahooClient
+
+async with YahooClient() as yahoo:
+    batch = await yahoo.get_quotes(["AAPL", "TEVA.TA", "^TNX"])
+    print(batch.quotes, batch.failures)  # failures: symbol -> error class name
+```
+
+## Source guard
+
+Sources marked "not breaker-guarded" above raise these error classes but have no
+pacing or circuit breaker from the guard.
+
+### Errors
+
+All subclass `SourceError` (a `ConnectorError`) and carry `.source`, `.status`
+and `.retry_after`.
+
+| Class | Typical cause | Retried? | Trips breaker? |
+|---|---|---|---|
+| `RateLimited` (`RateLimitError`) | 429, quota note, long host pause | yes | yes |
+| `SourceDown` (`DataFetchError`) | 5xx, 408, timeout, connection error | yes | yes |
+| `Blocked` (`DataFetchError`) | 403, 418, 451, challenge page, redirect loop | no | yes |
+| `AuthFailed` (`AuthenticationError`) | 401, rejected key | no | yes |
+| `BadData` (`DataFetchError`) | invalid JSON, unexpected shape, other 4xx | no | yes |
+| `NotFound` (`DataFetchError`) | 404, 410, unknown symbol | no | no (counts as success) |
+| `Incomplete` (`DataFetchError`) | fewer records than `expect()` requires | no | no |
+| `SourceCoolingDown` (`DataFetchError`) | breaker open; no request was made | no | no |
+
+These are the defaults; a source may map a status differently (SEC and GNews 403,
+Arctic Shift 422 and MarketAux 402 are `RateLimited`). "Trips breaker" is for
+errors raised by the guarded call: an absence judged for one item afterwards (a
+symbol without a price) does not count.
+
+### SourceClient
+
+```python
+from connectors import SourceClient, SourceCoolingDown, SourceError
+
+async with SourceClient(
+    "example", per_second=2, secrets=[api_key], timeout=10
+) as http:
+    try:
+        names = await http.get_parsed(
+            "https://api.example.com/items",
+            lambda data: [item["name"] for item in data["items"]],  # wrong shape: BadData
+            params={"apikey": api_key},
+        )
+    except SourceCoolingDown as error:
+        print("skipped until", error.until)
+    except SourceError as error:
+        print(error.source, type(error).__name__, error.retry_after)
+```
+
+`request`, `get`, `post`, `get_json` and `get_parsed` share one retry loop
+(`RetryPolicy`: 3 attempts, 1 s doubling to 30 s, 20% jitter). Only
+`RateLimited` and `SourceDown` are retried. A `Retry-After` or host pause above
+`max_retry_after` (120 s) is not waited out. For a library that does its own
+HTTP, use `await guarded("name", call)`.
+
+### Circuit breaker
+
+One per source name, shared by the process. Defaults (`BreakerPolicy`): it opens
+after 5 consecutive failures, cools down for 60 s, doubling with each further
+failure up to 6 h, then lets one probe through. Success closes it. A cool-down
+never shortens.
+
+### StatusStore
+
+The default store is in memory. Call `configure` once at startup to persist
+breaker state and share it between processes. Implement three async methods:
+
+```python
+from connectors import SourceStatus, configure
+
+class DbStatusStore:
+    async def load(self, source: str) -> SourceStatus | None:
+        row = await db.get_status(source)  # your database
+        return None if row is None else SourceStatus.from_dict(row)
+
+    async def save(self, status: SourceStatus) -> None:
+        await db.upsert_status(status.source, status.to_dict())
+
+    async def load_all(self) -> list[SourceStatus]:
+        return [SourceStatus.from_dict(row) for row in await db.all_statuses()]
+
+configure(store=DbStatusStore())
+```
+
+For local scripts there is `JsonFileStatusStore(path)`. Store errors are logged
+and do not fail the call.
+
+### expect()
+
+```python
+from connectors import expect
+
+# Incomplete if fewer than 90% of 503 rows; fraction= changes the 0.9.
+expect(rows, min_fraction_of=503, source="example", what="quotes")
+expect(rows, min_count=1)
+```
+
+### source_statuses()
+
+Every source in the store or used by this process, for a `/health/deep` endpoint:
+
+```python
+from connectors import source_statuses
+
+@app.get("/health/deep")
+async def health_deep():
+    return [status.to_dict() for status in await source_statuses()]
+```
+
+`state` is `ok`, `down` (failing, no active cool-down) or `cooling_down`.
 
 ## Quick Start
 
@@ -361,21 +515,25 @@ Each connector consists of:
 
 All connectors raise typed exceptions:
 
+The source errors are listed under [Source guard](#errors). They subclass the
+classes below. Catch `ConnectorError` to cover all of them.
+
 ```python
 from connectors.common.exceptions import (
     AuthenticationError,     # Invalid credentials
     RateLimitError,          # API rate limit exceeded
     DataFetchError,          # Network/API error
-    InvalidConfigError       # Invalid configuration
+    InvalidConfigError,      # Invalid configuration
+    ConnectorError,          # Base class
 )
 
 try:
-    posts = await collector.fetch(spec)
+    result = await client.search(q="bitcoin")
 except AuthenticationError:
     print("Invalid credentials!")
 except RateLimitError:
     print("Rate limit exceeded, wait before retrying")
-except DataFetchError as e:
+except ConnectorError as e:
     print(f"Fetch failed: {e}")
 ```
 
@@ -388,7 +546,7 @@ from connectors.common.http import with_retry
 
 @with_retry(max_attempts=5, min_wait=1, max_wait=10)
 async def my_api_call():
-    # Automatically retries on network errors
+    # Retries RateLimited, SourceDown, transport errors and timeouts
     ...
 ```
 
@@ -503,6 +661,9 @@ pytest -v
 
 - **Reddit**: `asyncpraw>=7.7.0`
 - **Telegram**: `telethon>=1.34.0`
+- **Yahoo bulk closes** (`yahoo-bulk`): `yfinance>=0.2.66`, `pandas>=2.0.0`
+- **SEC recent filings** (`sec`): `edgartools>=3.0.0`
+- **Congress** (`congress`): `pypdf>=5.0`
 - **YouTube**: `yt-dlp>=2024.12.0`, `youtube-transcript-api>=0.6.0`, `faster-whisper>=1.1.0`
 - **Twitter**: No additional deps (uses httpx from core)
 - **PyTrends**: `pytrends>=4.9.0`, `pandas>=2.0.0`

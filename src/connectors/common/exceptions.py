@@ -48,33 +48,33 @@ class SourceError(ConnectorError):
         self.retry_after = retry_after
 
 
-class RateLimited(SourceError, RateLimitError):
+class RateLimited(SourceError, RateLimitError):  # noqa: N818
     """The source asked us to slow down."""
 
 
-class Blocked(SourceError, DataFetchError):
+class Blocked(SourceError, DataFetchError):  # noqa: N818
     """The source refused to serve us."""
 
 
-class SourceDown(SourceError, DataFetchError):
+class SourceDown(SourceError, DataFetchError):  # noqa: N818
     """The source is unreachable or failing."""
 
 
-class AuthFailed(SourceError, AuthenticationError):
+class AuthFailed(SourceError, AuthenticationError):  # noqa: N818
     """The source rejected our credentials."""
 
 
-class BadData(SourceError, DataFetchError):
+class BadData(SourceError, DataFetchError):  # noqa: N818
     """The source answered with something we cannot use."""
 
 
-class NotFound(SourceError, DataFetchError):
+class NotFound(SourceError, DataFetchError):  # noqa: N818
     """The source does not have what was asked for."""
 
     trips_breaker = False
 
 
-class Incomplete(SourceError, DataFetchError):
+class Incomplete(SourceError, DataFetchError):  # noqa: N818
     """The source returned fewer records than required."""
 
     trips_breaker = False
@@ -92,7 +92,7 @@ class Incomplete(SourceError, DataFetchError):
         self.required = required
 
 
-class SourceCoolingDown(SourceError, DataFetchError):
+class SourceCoolingDown(SourceError, DataFetchError):  # noqa: N818
     """The source was not called because it is cooling down."""
 
     trips_breaker = False
