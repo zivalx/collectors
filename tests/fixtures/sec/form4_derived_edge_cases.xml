@@ -1,0 +1,72 @@
+<?xml version="1.0"?>
+<!-- Derived from form4_buy_director_multi_owner.xml (real MNR filing), hand-edited to cover edge
+     cases: older schema (no aff10b5One element), a 10b5-1 plan stated only in a footnote, a
+     footnote-only price, a missing price element, and one malformed row (no transaction code). -->
+<ownershipDocument>
+    <schemaVersion>X0508</schemaVersion>
+    <documentType>4</documentType>
+    <periodOfReport>2026-11-20</periodOfReport>
+    <issuer>
+        <issuerCik>0001980088</issuerCik>
+        <issuerName>MACH NATURAL RESOURCES LP</issuerName>
+        <issuerTradingSymbol>mnr </issuerTradingSymbol>
+    </issuer>
+    <reportingOwner>
+        <reportingOwnerId>
+            <rptOwnerCik>0001730172</rptOwnerCik>
+            <rptOwnerName>McMullen William Wallace</rptOwnerName>
+        </reportingOwnerId>
+        <reportingOwnerRelationship>
+            <isDirector>true</isDirector>
+            <isOfficer>true</isOfficer>
+            <officerTitle>Chief Executive Officer</officerTitle>
+        </reportingOwnerRelationship>
+    </reportingOwner>
+    <nonDerivativeTable>
+        <nonDerivativeTransaction>
+            <securityTitle><value>Common Units</value></securityTitle>
+            <transactionDate><value>2026-11-20</value></transactionDate>
+            <transactionCoding>
+                <transactionFormType>4</transactionFormType>
+                <transactionCode>P</transactionCode>
+                <equitySwapInvolved>0</equitySwapInvolved>
+                <footnoteId id="F1"/>
+            </transactionCoding>
+            <transactionAmounts>
+                <transactionShares><value>12300</value></transactionShares>
+                <transactionPricePerShare><footnoteId id="F2"/></transactionPricePerShare>
+                <transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode>
+            </transactionAmounts>
+            <postTransactionAmounts>
+                <sharesOwnedFollowingTransaction><value>34424</value></sharesOwnedFollowingTransaction>
+            </postTransactionAmounts>
+            <ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature>
+        </nonDerivativeTransaction>
+        <nonDerivativeTransaction>
+            <securityTitle><value>Common Units</value></securityTitle>
+            <transactionDate><value>2026-11-23</value></transactionDate>
+            <transactionCoding>
+                <transactionFormType>4</transactionFormType>
+                <transactionCode>P</transactionCode>
+            </transactionCoding>
+            <transactionAmounts>
+                <transactionShares><value>12500</value></transactionShares>
+                <transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode>
+            </transactionAmounts>
+            <postTransactionAmounts>
+                <sharesOwnedFollowingTransaction><value>46924</value></sharesOwnedFollowingTransaction>
+            </postTransactionAmounts>
+        </nonDerivativeTransaction>
+        <nonDerivativeTransaction>
+            <securityTitle><value>Common Units</value></securityTitle>
+            <transactionDate><value>2026-11-23</value></transactionDate>
+            <transactionAmounts>
+                <transactionShares><value>not-a-number</value></transactionShares>
+            </transactionAmounts>
+        </nonDerivativeTransaction>
+    </nonDerivativeTable>
+    <footnotes>
+        <footnote id="F1">These units were purchased pursuant to a Rule 10b5-1 trading plan adopted on May 1, 2026.</footnote>
+        <footnote id="F2">The price is reported in an exhibit to this filing.</footnote>
+    </footnotes>
+</ownershipDocument>

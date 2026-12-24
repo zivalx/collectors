@@ -1,0 +1,98 @@
+{
+ "hits": {
+  "total": {
+   "value": 4,
+   "relation": "eq"
+  },
+  "hits": [
+   {
+    "_id": "0001193125-26-475251:ownership.xml",
+    "_source": {
+     "ciks": [
+      "0001136856",
+      "0001068851"
+     ],
+     "display_names": [
+      "HOLMES NED S  (CIK 0001136856)",
+      "PROSPERITY BANCSHARES INC  (CIK 0001068851)"
+     ],
+     "root_forms": [
+      "4"
+     ],
+     "file_date": "2026-11-24",
+     "form": "4/A",
+     "adsh": "0001193125-26-475251",
+     "file_type": "4/A",
+     "file_description": "4/A"
+    }
+   },
+   {
+    "_id": "0001018724-26-000058:wk-form4_1795562035.xml",
+    "_source": {
+     "ciks": [
+      "0001397333",
+      "0001018724"
+     ],
+     "display_names": [
+      "Reynolds Shelley  (CIK 0001397333)",
+      "AMAZON COM INC  (CIK 0001018724)"
+     ],
+     "root_forms": [
+      "4"
+     ],
+     "file_date": "2026-11-24",
+     "form": "4",
+     "adsh": "0001018724-26-000058",
+     "file_type": "4",
+     "file_description": "FORM 4"
+    }
+   },
+   {
+    "_id": "0000905148-26-005172:form4.xml",
+    "_source": {
+     "ciks": [
+      "0001015899",
+      "0001309734",
+      "0001781162"
+     ],
+     "display_names": [
+      "BURKLE RONALD W  (CIK 0001015899)",
+      "OA3, LLC  (CIK 0001309734)",
+      "Momentus Inc.  (CIK 0001781162)"
+     ],
+     "root_forms": [
+      "4"
+     ],
+     "file_date": "2026-11-24",
+     "form": "4",
+     "adsh": "0000905148-26-005172",
+     "file_type": "4",
+     "file_description": "FORM 4"
+    }
+   },
+   {
+    "_id": "0001213900-26-123678:ownership.xml",
+    "_source": {
+     "ciks": [
+      "0001730172",
+      "0001742941",
+      "0001980088"
+     ],
+     "display_names": [
+      "McMullen William Wallace  (CIK 0001730172)",
+      "BAYOU CITY ENERGY MANAGEMENT LLC  (CIK 0001742941)",
+      "MACH NATURAL RESOURCES LP  (CIK 0001980088)"
+     ],
+     "root_forms": [
+      "4"
+     ],
+     "file_date": "2026-11-24",
+     "form": "4",
+     "adsh": "0001213900-26-123678",
+     "file_type": "4",
+     "file_description": null
+    }
+   }
+  ]
+ }
+}
