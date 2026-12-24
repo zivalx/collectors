@@ -68,20 +68,18 @@ def test_challenge_page_200_is_blocked():
 
 
 def test_challenge_marker_outside_html_is_ignored():
-    r = _resp(200, text='{"q": "challenge-platform"}')
+    r = _resp(200, text='{"q": "_cf_chl_opt"}')
     assert error_for_response(r, source="x") is None
 
 
-def test_cloudflare_js_detection_script_is_not_a_challenge():
-    page = '<html><script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script>ok</html>'
+@pytest.mark.parametrize("path", ["scripts/jsd/main.js", "h/b/scripts/jsd/abc/main.js"])
+def test_cloudflare_js_detection_script_is_not_a_challenge(path):
+    page = f'<html><script src="/cdn-cgi/challenge-platform/{path}"></script>ok</html>'
     assert error_for_response(_resp(200, text=page, ctype="text/html"), source="x") is None
 
 
-@pytest.mark.parametrize("page", [
-    '<script src="/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1"></script>',
-    "<script>window._cf_chl_opt={cvId: '3'};</script>",
-])
-def test_challenge_only_markers_are_blocked(page):
+def test_challenge_options_script_is_blocked():
+    page = "<script>window._cf_chl_opt={cvId: '3'};</script>"
     r = _resp(200, text=page, ctype="text/html")
     assert isinstance(error_for_response(r, source="x"), Blocked)
 

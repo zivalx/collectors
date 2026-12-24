@@ -23,8 +23,7 @@ from .redact import redact
 # Bot walls that answer with a success status. Lower case.
 CHALLENGE_MARKERS: tuple[str, ...] = (
     "cf-chl-",
-    # Not "challenge-platform" alone: Cloudflare injects that into normal pages.
-    "/cdn-cgi/challenge-platform/h/",
+    # No "challenge-platform" path: Cloudflare injects scripts from it into normal pages.
     "_cf_chl_opt",
     "<title>just a moment...</title>",
     "attention required! | cloudflare",
