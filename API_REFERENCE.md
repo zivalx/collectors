@@ -429,9 +429,9 @@ the README "Source guard" section.
 | `CircuitBreaker` | `CircuitBreaker(source, *, store, policy=BreakerPolicy(), now=...)`; `await run(fn, *, secrets=())`, `await status()` |
 | `StatusStore` | protocol: `await load(source)`, `await save(status)`, `await load_all()` |
 | stores | `InMemoryStatusStore()`, `JsonFileStatusStore(path)` |
-| `SourceStatus` | `source, state, last_success_at, last_failure_class, last_failure_at, last_error, consecutive_failures, cooldown_until`; `to_dict()`, `from_dict(data)` |
+| `SourceStatus` | `source, state, last_success_at, last_failure_class, last_failure_at, last_error, consecutive_failures, cooldown_until`; `to_dict()`, `from_dict(data)` (times as `datetime` or ISO string) |
 | `SourceState` | `OK`, `COOLING_DOWN`, `DOWN` |
-| `configure` | `configure(*, store=None, policy=None, now=None)` |
+| `configure` | `configure(*, store=None, policy=None, now=None)`; a `SourceClient` without `breaker=` picks up the new breaker on its next call |
 | `guarded` | `await guarded(source, call, *, classify=None, secrets=())` |
 | `source_statuses` | `await source_statuses() -> list[SourceStatus]` |
 | `expect` | `expect(rows, *, min_count=None, min_fraction_of=None, fraction=0.9, source=None, what="rows")` |
@@ -450,18 +450,18 @@ Clients take an optional config (required where there is a key or identity) and
 | `yahoo.YahooClient` | `YahooClientConfig`: rps 2, `max_concurrency=4` | `get_chart(symbol, *, start, end, range_, interval="1d")`, `get_quote(symbol)`, `get_quotes(symbols)`, `get_fx_rate(currency)`, `get_fx_history(currency, start, end)`, `search(query, limit=10)`, `screener(scr_id, count=100)` |
 | `yahoo.download_closes` | extra `yahoo-bulk` | `download_closes(symbols, *, period="1y", chunk_size=100)` |
 | `coingecko.CoinGeckoClient` | rps 0.5 | `get_prices(coin_ids, vs_currency="usd")`, `get_price(coin_id)` |
-| `polygon.PolygonClient` | `api_key`, rps 5/60 | `get_previous_close(symbol)`, `get_snapshot(symbol)`, `get_movers("gainers"\|"losers")` |
+| `polygon.PolygonClient` | `api_key`, rps 5/60 | `get_previous_close(symbol)`, `get_snapshot(symbol)`, `get_movers("gainers"\|"losers")`; a `"DELAYED"` answer is data like `"OK"` |
 | `finnhub.FinnhubClient` | `api_key`, rps 1 | `get_quote(symbol)` |
 | `alphavantage.AlphaVantageClient` | `api_key`, rps 1/12 | `get_quote(symbol)`, `get_top_movers()` |
 | `exchangerate.ExchangeRateClient` | `api_key` optional, rps 1 | `get_rate(base, quote)` |
 | `fear_greed.CnnFearGreedClient`, `AlternativeMeClient` | rps 1 | `get_index()` |
 | `sp500.fetch_sp500_constituents` | | `await fetch_sp500_constituents(*, http=None, user_agent=...)`; `Incomplete` under 450 rows |
 | `marketaux.MarketauxClient` | `api_token`, rps 1 | `get_news(*, language="en", filter_entities=True, limit=50, symbols=None, published_after=None)` |
-| `sec.SecClient` | `identity="Name email"`, rps 4 (max 10) | `get_company_tickers()`, `search_filings(forms, start, end, *, query=None, max_pages=30)`, `search_form4_filings(start, end)`, `fetch_form4_xml(ref)`; parse with `sec.parse_form4` |
+| `sec.SecClient` | `identity="Name email"`, rps 4 (max 10) | `get_company_tickers()`, `search_filings(forms, start, end, *, query=None, max_pages=30)`, `search_form4_filings(start, end)` (a list that EDGAR may cap, with a warning logged; `search_filings` gives `EftsResult.truncated`), `fetch_form4_xml(ref)`; parse with `sec.parse_form4` |
 | `sec.recent_filings` | extra `sec` | `await recent_filings(symbol, *, identity, limit=20)` |
-| `congress.HouseClient` | `HouseClient(congress_http("house", user_agent=user_agent(identity)))`; extra `congress` | `fetch_index(year, *, etag=None, last_modified=None)`, `fetch_ptr(url)` |
+| `congress.HouseClient` | `HouseClient(congress_http("house", user_agent=user_agent(identity)))` (`user_agent(identity, app="connectors/0.2")`); extra `congress` | `fetch_index(year, *, etag=None, last_modified=None)`, `fetch_ptr(url)` |
 | `congress.SenateSession` | `SenateSession(congress_http("senate", user_agent=...))` | `accept_agreement()`, `search_ptrs(start, end=None)`, `fetch_report(url)`, `fetch_ptr(ref)` |
-| `arctic_shift.ArcticShiftClient` | `ArcticShiftConfig`: rps 0.125 | `search_posts(subreddit, *, after, before, limit=100, sort="asc")`, `iter_posts(subreddit, start, end, *, window_days=7)`, `comment_tree(post_id, *, limit=9999)` |
+| `arctic_shift.ArcticShiftClient` | `ArcticShiftConfig`: rps 0.125 | `search_posts(subreddit, *, after, before, limit=100, sort="asc")`, `iter_posts(subreddit, start, end, *, window_days=7)`, `comment_tree(post_id, *, limit=9999)`; a post without `id` or `created_utc` is skipped with a warning |
 | `reddit.RedditOAuthClient` | `(client_id, client_secret, user_agent, *, min_interval=1.0)` | `fetch_new(subreddit, after=None, limit=100)` |
 
 For `congress`, you close the `SourceClient` you built.

@@ -200,7 +200,11 @@ class SecClient:
         return EftsResult(hits=list(hits.values()), total=total, truncated=truncated)
 
     async def search_form4_filings(self, start: date, end: date) -> list[Form4Ref]:
-        """Form 4 and 4/A filings with an ownership XML, one per accession."""
+        """Form 4 and 4/A filings with an ownership XML, one per accession.
+
+        EDGAR's full-text search may cap the window; a warning is logged and the
+        list is what was read. Use `search_filings` for `EftsResult.truncated`.
+        """
         result = await self.search_filings(("4",), start, end)
         refs: dict[str, Form4Ref] = {}
         for hit in result.hits:

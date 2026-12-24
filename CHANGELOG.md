@@ -43,8 +43,8 @@ All notable changes to this project are documented here. The format follows
   error itself (tenacity `reraise=True`), not `tenacity.RetryError`.
 - Polymarket (Gamma and CLOB), GNews and Twitter use `SourceClient`, so they
   have pacing, retries and a circuit breaker.
-- GNews 403 is now `RateLimited` (was `AuthenticationError`); GNews 401 is
-  `AuthFailed`.
+- GNews 403 (the daily quota) is now `RateLimited(retry_after=3600)`, raised at
+  once without retries (was `AuthenticationError`); GNews 401 is `AuthFailed`.
 - Direct callers of the existing clients (Polymarket Gamma/CLOB, GNews, YouTube,
   Telegram, Reddit asyncpraw, PyTrends) that catch only `DataFetchError` now miss
   `RateLimited` (a `RateLimitError`) and `AuthFailed` (an `AuthenticationError`);
@@ -54,10 +54,12 @@ All notable changes to this project are documented here. The format follows
   Telegram log and skip the subreddit or channel. `TwitterCollector` raises, as
   before, now with these classes. Exceptions to `status="failed"`:
   `PolymarketCollector.fetch_prices` catches each token's error (including
-  `RateLimited`, `Blocked` and `SourceCoolingDown`), logs a warning and returns
-  `status="success"` without the failed tokens' prices or order books;
-  `PyTrendsCollector` does the same for the optional related-queries and
-  by-region requests.
+  `RateLimited`, `Blocked` and `SourceCoolingDown`) and a missing or non-numeric
+  price or midpoint, logs a warning and leaves that token out (never a price of
+  0). It returns `status="success"` with the tokens that were priced, or
+  `status="failed"` with an `error` when no token was;
+  `PyTrendsCollector` returns `status="success"` without the optional
+  related-queries and by-region data when those requests fail.
 - Source errors carry `.source`, `.status` and `.retry_after` (where known).
 - Calls through the guard can raise `SourceCoolingDown` without a request.
 - Breaker semantics: a cool-down never shortens; a `Retry-After` longer than the
@@ -66,7 +68,18 @@ All notable changes to this project are documented here. The format follows
   breaker.
 - A host paused for longer than `RetryPolicy.max_retry_after` (default 120 s)
   fails fast with `RateLimited(retry_after=...)` without a request. This counts
-  on the breaker.
+  on the breaker. Only a `RateLimited` pauses a host. The rate-limit reset
+  headers (`x-ratelimit-reset`, `x-rate-limit-reset`, `ratelimit-reset`) set the
+  wait only for a `RateLimited` (a 429, a status mapped to it, or one raised by
+  `validate` without a wait of its own); `Retry-After` is honoured for every
+  status. A `SourceDown` with a `Retry-After` up to `max_retry_after` waits that
+  long and retries; a longer one is raised at once, without pausing the host.
+- `SourceClient` built without `breaker=` looks up the registry's breaker on each
+  call, so `configure()` after a client is built takes effect for it.
+- `congress.user_agent(identity)` defaults to `app="connectors/0.2"` (was
+  `"trender/0.1"`); pass `app=` to name your app.
+- S&P 500 columns are read by header name (Symbol, Security, GICS Sector), not
+  position.
 - Per-item absence (a symbol without a price, an unknown coin or ticker, a
   Polygon endpoint outside the plan, raised as `AuthFailed`) does not count on the
   source's breaker. Shape errors and source-level signals (quota notes,
@@ -78,10 +91,32 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- Retries never ran for Polymarket, GNews, Twitter and YouTube. On YouTube only
-  the video metadata call retries, and only on rate limits; yt-dlp network errors
-  and timeouts are not retried.
+- Retries never ran for Polymarket, GNews, Twitter and YouTube. On YouTube the
+  video metadata and channel listing calls retry (3 attempts), on rate limits
+  and on yt-dlp server errors and timeouts (`SourceDown`).
 - Removed the stray `@with_retry` on the YouTube client's `_apply_cookies`.
+- `SourceStatus.from_dict` accepts `datetime` values (as database drivers return
+  them; naive ones are UTC) and ISO strings ending in `Z` or `+00` on Python 3.10.
+- `get_parsed` maps an `OSError` raised by `parse` (such as
+  `datetime.fromtimestamp` on an absurd timestamp) to `BadData`.
+- Telegram, asyncpraw Reddit, PyTrends and YouTube map timeouts and connection
+  errors to `SourceDown` instead of `DataFetchError`. Telegram maps the whole
+  flood family (`FloodPremiumWaitError`, `SlowModeWaitError`, ...) to
+  `RateLimited` with its `.seconds`, and an unknown username (`ValueError` from
+  `get_entity`) to `NotFound`. A PyTrends 5xx and yt-dlp "HTTP Error 5xx" are
+  `SourceDown`.
+- These are `BadData` inside the guarded call, so they count on the breaker: a
+  Senate search page with rows but none readable; a House PTR body that is not a
+  PDF (paper scans and damaged PDFs are still `readable=False`); a MarketAux page
+  whose every article lacks a url, title or date; an S&P 500 table without the
+  expected headers.
+- House `fetch_index` keeps the reason (not a zip, no XML, not XML) in its error.
+- Polygon `status: "DELAYED"` (plans without real-time data) is data, not
+  `NotFound`.
+- Arctic Shift waits out rate limits of up to 300 s, and skips a post without an
+  `id` or `created_utc` with a warning instead of failing the page.
+- `yahoo.download_closes` checks the `yahoo-bulk` extra before the guard, so a
+  missing extra is not recorded on the `yahoo` breaker.
 
 ### Upgrade notes for apps
 
@@ -97,6 +132,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Known limitations
 
+- Telegram, YouTube, PyTrends and the asyncpraw `RedditCollector` have no
+  breaker or pacing yet (planned for 0.2.1) and do not appear in
+  `source_statuses()`. Telegram's `FloodWaitError` is account-wide, yet
+  `TelegramCollector` logs it and moves on to the next channel. To honour it,
+  call `TelegramClient.fetch_messages` per channel and stop on `RateLimited`.
+- `sec.search_form4_filings` returns a plain list that may be capped by EDGAR's
+  full-text search (a warning is logged). Use `search_filings`, whose
+  `EftsResult.truncated` says so, when a complete window matters.
+
 - `yahoo.download_closes`: yfinance may swallow rate limits per ticker, so
   `RateLimited` may not surface; throttled symbols then appear in `missing`.
   `BulkCloses` holds raw values (minor units such as agorot; `^TNX`/`^TYX`
@@ -107,7 +151,7 @@ All notable changes to this project are documented here. The format follows
 - Senate eFD records one breaker outcome per request, so a run whose landing page
   succeeds but whose later steps are refused may never open the `congress_senate`
   breaker. Apps should stop the chamber for the run on `Blocked`.
-- Arctic Shift and Reddit: after a reset longer than 120 s, later calls fail fast
-  with `RateLimited` until the pause ends.
+- Reddit (`RedditOAuthClient`): after a rate limit asking for more than 120 s,
+  later calls fail fast with `RateLimited` until the pause (at most 300 s) ends.
 - Pre-existing tests: `tests/telegram/test_days_back.py` can fail under very slow
   full runs; 5 PyTrends tests fail with urllib3 2.x (`method_whitelist`).

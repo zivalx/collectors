@@ -158,8 +158,10 @@ async with SourceClient(
 `request`, `get`, `post`, `get_json` and `get_parsed` share one retry loop
 (`RetryPolicy`: 3 attempts, 1 s doubling to 30 s, 20% jitter). Only
 `RateLimited` and `SourceDown` are retried. A `Retry-After` or host pause above
-`max_retry_after` (120 s) is not waited out. For a library that does its own
-HTTP, use `await guarded("name", call)`.
+`max_retry_after` (120 s) is not waited out. Only a `RateLimited` pauses the host
+for other callers, and only a `RateLimited` takes its wait from the rate-limit
+reset headers (`x-ratelimit-reset` and kin), which some sources send on every
+response. For a library that does its own HTTP, use `await guarded("name", call)`.
 
 ### Circuit breaker
 
@@ -171,7 +173,8 @@ never shortens.
 ### StatusStore
 
 The default store is in memory. Call `configure` once at startup to persist
-breaker state and share it between processes. Implement three async methods:
+breaker state and share it between processes; clients built before it use the
+new breakers from their next call. Implement three async methods:
 
 ```python
 from connectors import SourceStatus, configure
@@ -190,8 +193,9 @@ class DbStatusStore:
 configure(store=DbStatusStore())
 ```
 
-For local scripts there is `JsonFileStatusStore(path)`. Store errors are logged
-and do not fail the call.
+`from_dict` takes a row whose times are `datetime` values (naive ones are UTC) or
+ISO strings. For local scripts there is `JsonFileStatusStore(path)`. Store errors
+are logged and do not fail the call.
 
 ### expect()
 
