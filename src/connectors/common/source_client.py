@@ -100,8 +100,9 @@ class SourceClient:
     ) -> None:
         self.source = source
         secrets = (secrets,) if isinstance(secrets, str) else tuple(filter(None, secrets))
-        # A URL in an exception message holds the percent-encoded form.
-        self._secrets = tuple({form for s in secrets for form in (s, quote(s))})
+        self._secrets: tuple[str, ...] = ()
+        for secret in secrets:
+            self.add_secret(secret)
         self._per_second = per_second
         self._pace_key = pace_key
         self._retry = retry
@@ -119,6 +120,16 @@ class SourceClient:
             max_redirects=max_redirects,
             transport=transport,
         )
+
+    def add_secret(self, secret: str) -> None:
+        """Also mask `secret`, such as a token learnt after construction."""
+        if secret:
+            # A URL in an exception message holds the percent-encoded form.
+            self._secrets = tuple({*self._secrets, secret, quote(secret)})
+
+    def pause(self, url: str, seconds: float) -> None:
+        """Hold calls to `url`'s host, or the whole pace key, for `seconds`."""
+        self._pacer.pause(self._pace_key or httpx.URL(url).host, seconds)
 
     @property
     def cookies(self) -> httpx.Cookies:
