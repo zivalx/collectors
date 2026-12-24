@@ -71,7 +71,10 @@ pip install -e .[all,dev]
 
 ## Connectors
 
-The source name is what `.source` on an error and `source_statuses()` report.
+The source name is what `.source` on an error reports. Only calls made through the
+guard (`SourceClient` or `guarded()`) appear in `source_statuses()`:
+`RedditCollector` (asyncpraw), Telegram, YouTube and PyTrends have no breaker and
+do not appear there, and their unclassified `DataFetchError`s have no `.source`.
 
 | Package (`connectors.…`) | Entry points | Source name | Extra |
 |---|---|---|---|
@@ -526,9 +529,12 @@ from connectors.common.exceptions import (
     InvalidConfigError,      # Invalid configuration
     ConnectorError,          # Base class
 )
+from connectors.gnews import GNewsClientConfig
+from connectors.gnews.client import GNewsClient
 
 try:
-    result = await client.search(q="bitcoin")
+    async with GNewsClient(GNewsClientConfig(api_key=api_key)) as client:
+        data = await client.search(q="bitcoin")
 except AuthenticationError:
     print("Invalid credentials!")
 except RateLimitError:

@@ -52,7 +52,12 @@ All notable changes to this project are documented here. The format follows
   `SourceError`) instead. Collectors handle failures as before: GNews, Polymarket
   and PyTrends return `status="failed"`, YouTube marks failed videos, Reddit and
   Telegram log and skip the subreddit or channel. `TwitterCollector` raises, as
-  before, now with these classes.
+  before, now with these classes. Exceptions to `status="failed"`:
+  `PolymarketCollector.fetch_prices` catches each token's error (including
+  `RateLimited`, `Blocked` and `SourceCoolingDown`), logs a warning and returns
+  `status="success"` without the failed tokens' prices or order books;
+  `PyTrendsCollector` does the same for the optional related-queries and
+  by-region requests.
 - Source errors carry `.source`, `.status` and `.retry_after` (where known).
 - Calls through the guard can raise `SourceCoolingDown` without a request.
 - Breaker semantics: a cool-down never shortens; a `Retry-After` longer than the
@@ -73,7 +78,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- Retries never ran for Polymarket, GNews, Twitter and YouTube.
+- Retries never ran for Polymarket, GNews, Twitter and YouTube. On YouTube only
+  the video metadata call retries, and only on rate limits; yt-dlp network errors
+  and timeouts are not retried.
 - Removed the stray `@with_retry` on the YouTube client's `_apply_cookies`.
 
 ### Upgrade notes for apps

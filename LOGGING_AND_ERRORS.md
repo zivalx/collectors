@@ -155,8 +155,14 @@ Catching only `DataFetchError` misses `RateLimited` and `AuthFailed`.
 ### Source status and request logs
 
 `SourceClient` logs one INFO line per attempt on `connectors.common.source_client`:
-`source_request source=... host=... status=... attempt=N`. URLs and query strings
-are not logged, and secrets are redacted from error messages.
+`source_request source=... host=... status=... attempt=N`. That line has no URL or
+query string, and secrets are redacted from error messages. The `httpx` logger
+still logs each request's full URL at INFO, with the client's secrets masked. To
+quiet it:
+
+```python
+logging.getLogger("httpx").setLevel(logging.WARNING)
+```
 
 `await source_statuses()` returns a `SourceStatus` per source (`state`,
 `last_success_at`, `last_failure_class`, `last_failure_at`, `last_error`,
