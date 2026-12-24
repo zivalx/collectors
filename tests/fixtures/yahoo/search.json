@@ -1,0 +1,20 @@
+{
+ "quotes": [
+  {
+   "symbol": "TEVA",
+   "shortname": "Teva Pharmaceutical Industries",
+   "longname": "Teva Pharmaceutical Industries Limited",
+   "exchange": "NYQ",
+   "exchDisp": "NYSE",
+   "quoteType": "EQUITY"
+  },
+  {
+   "symbol": "TEVA.TA",
+   "shortname": "TEVA",
+   "exchange": "TLV",
+   "exchDisp": "Tel Aviv",
+   "quoteType": "EQUITY",
+   "currency": "ILA"
+  }
+ ]
+}

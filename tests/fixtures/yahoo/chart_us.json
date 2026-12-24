@@ -1,0 +1,60 @@
+{
+ "chart": {
+  "result": [
+   {
+    "meta": {
+     "currency": "USD",
+     "exchangeTimezoneName": "America/New_York",
+     "regularMarketPrice": 103.5,
+     "regularMarketTime": 1772730000
+    },
+    "timestamp": [
+     1772557200,
+     1772643600,
+     1772730000
+    ],
+    "indicators": {
+     "quote": [
+      {
+       "open": [
+        100,
+        101,
+        102
+       ],
+       "high": [
+        101,
+        102,
+        104
+       ],
+       "low": [
+        99,
+        100,
+        101
+       ],
+       "close": [
+        100.5,
+        null,
+        103.0
+       ],
+       "volume": [
+        1000,
+        null,
+        3000
+       ]
+      }
+     ],
+     "adjclose": [
+      {
+       "adjclose": [
+        100.5,
+        null,
+        103.0
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "error": null
+ }
+}

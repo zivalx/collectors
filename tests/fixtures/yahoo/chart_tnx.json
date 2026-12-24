@@ -1,0 +1,34 @@
+{
+ "chart": {
+  "result": [
+   {
+    "meta": {
+     "symbol": "^TNX",
+     "currency": "USD",
+     "exchangeName": "CGI",
+     "fullExchangeName": "Cboe Indices",
+     "instrumentType": "INDEX",
+     "exchangeTimezoneName": "America/Chicago",
+     "regularMarketPrice": 42.5,
+     "chartPreviousClose": 42.0,
+     "regularMarketTime": 1772730000
+    },
+    "timestamp": [
+     1772730000
+    ],
+    "indicators": {
+     "quote": [
+      {
+       "open": [42.1],
+       "high": [42.6],
+       "low": [41.9],
+       "close": [42.5],
+       "volume": [0]
+      }
+     ]
+    }
+   }
+  ],
+  "error": null
+ }
+}
