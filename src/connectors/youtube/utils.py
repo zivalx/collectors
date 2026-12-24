@@ -10,7 +10,9 @@ from connectors.common.exceptions import (
     DataFetchError,
     NotFound,
     RateLimited,
+    SourceDown,
 )
+from connectors.common.classify import error_for_exception
 from connectors.common.redact import redact
 
 _BLOCK_MARKERS = (
@@ -36,7 +38,10 @@ def classify_ytdlp_error(exc: BaseException) -> ConnectorError:
         return Blocked(message, source="youtube")
     if "Video unavailable" in message or "Private video" in message:
         return NotFound(message, source="youtube")
-    return DataFetchError(message)
+    if re.search(r"HTTP Error 5\d\d", message) or "timed out" in message.lower():
+        return SourceDown(message, source="youtube")
+    # Timeouts and connection errors are SourceDown.
+    return error_for_exception(exc, source="youtube") or DataFetchError(message)
 
 
 def validate_youtube_url(url: str) -> bool:

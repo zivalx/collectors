@@ -18,6 +18,7 @@ from connectors.common.exceptions import (
     RateLimited,
     SourceDown,
 )
+from connectors.common.classify import error_for_exception
 from connectors.common.redact import redact
 
 logger = logging.getLogger(__name__)
@@ -29,6 +30,7 @@ _ERRORS = {
     "NotFound": NotFound,
     "Redirect": NotFound,  # an unknown subreddit redirects to the search page
     "ServerError": SourceDown,
+    "RequestException": SourceDown,  # the request itself failed: connection, timeout
 }
 
 
@@ -43,7 +45,8 @@ def _classify(exc: BaseException) -> ConnectorError:
         if "OAuthException" in names or ("ResponseException" in names and status == 401):
             error_class = AuthFailed
     if error_class is None:
-        return DataFetchError(message)
+        # Timeouts and connection errors are SourceDown.
+        return error_for_exception(exc, source="reddit") or DataFetchError(message)
     return error_class(message, source="reddit")
 
 

@@ -1,5 +1,6 @@
 """The older connectors retry through SourceClient and raise the shared errors."""
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -337,3 +338,81 @@ async def test_pytrends_fetch_raises_the_mapped_error():
     with patch.object(client, "_get_pytrends", side_effect=fake("TooManyRequestsError")):
         with pytest.raises(RateLimited, match="Error fetching interest over time"):
             await client.get_interest_over_time(["a"])
+
+
+def subclass(base_name, name, message="boom", **attrs):
+    """An exception named `name` whose base class is named `base_name`."""
+    base = type(base_name, (Exception,), {})
+    error = type(name, (base,), {})(message)
+    for key, value in attrs.items():
+        setattr(error, key, value)
+    return error
+
+
+@pytest.mark.parametrize(
+    "error",
+    [ConnectionError("GET https://x.test/a?token=KEY123"), TimeoutError("slow"), asyncio.TimeoutError(), OSError("x")],
+)
+@pytest.mark.parametrize(
+    "classify",
+    [
+        telegram_client._classify,
+        reddit_client._classify,
+        pytrends_client._classify,
+        classify_ytdlp_error,
+    ],
+)
+def test_sdk_network_errors_are_source_down(classify, error):
+    mapped = classify(error)
+    assert type(mapped) is SourceDown and "KEY123" not in str(mapped)
+
+
+@pytest.mark.parametrize("name", ["FloodPremiumWaitError", "SlowModeWaitError", "FloodTestPhoneWaitError"])
+def test_telegram_flood_family_is_rate_limited_with_seconds(name):
+    mapped = telegram_client._classify(subclass("FloodError", name, "wait", seconds=12))
+    assert isinstance(mapped, RateLimited) and mapped.retry_after == 12
+
+
+@pytest.mark.parametrize(
+    "base, expected",
+    [
+        ("UnauthorizedError", AuthFailed),
+        ("ForbiddenError", Blocked),
+        ("ServerError", SourceDown),
+        ("TimedOutError", SourceDown),
+    ],
+)
+def test_telegram_rpc_base_classes(base, expected):
+    assert type(telegram_client._classify(subclass(base, "NewError"))) is expected
+
+
+def test_telegram_unknown_username_value_error_is_not_found():
+    # Telethon's get_entity: raise ValueError(...) from UsernameNotOccupiedError.
+    try:
+        try:
+            raise fake("UsernameNotOccupiedError")
+        except Exception as cause:
+            raise ValueError('No user has "x" as username') from cause
+    except ValueError as error:
+        assert type(telegram_client._classify(error)) is NotFound
+    no_cause = ValueError('Cannot find any entity corresponding to "x"')
+    assert type(telegram_client._classify(no_cause)) is NotFound
+    assert type(telegram_client._classify(ValueError("other"))) is DataFetchError
+
+
+def test_asyncpraw_request_exception_is_source_down():
+    assert type(reddit_client._classify(fake("RequestException", "connect"))) is SourceDown
+
+
+@pytest.mark.parametrize("status, expected", [(500, SourceDown), (503, SourceDown), (400, DataFetchError)])
+def test_pytrends_response_error_by_status(status, expected):
+    error = fake("ResponseError", "bad", response=SimpleNamespace(status_code=status))
+    assert type(pytrends_client._classify(error)) is expected
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["ERROR: HTTP Error 503: Service Unavailable", "ERROR: Unable to download: The read operation timed out"],
+)
+def test_ytdlp_server_errors_and_timeouts_are_source_down(message):
+    assert type(classify_ytdlp_error(Exception(message))) is SourceDown

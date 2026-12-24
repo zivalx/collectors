@@ -7,7 +7,13 @@ import logging
 import pandas as pd
 
 from connectors.pytrends.models import PyTrendsClientConfig
-from connectors.common.exceptions import ConnectorError, DataFetchError, RateLimited
+from connectors.common.classify import error_for_exception
+from connectors.common.exceptions import (
+    ConnectorError,
+    DataFetchError,
+    RateLimited,
+    SourceDown,
+)
 from connectors.common.redact import redact
 
 logger = logging.getLogger(__name__)
@@ -16,9 +22,14 @@ logger = logging.getLogger(__name__)
 def _classify(exc: BaseException) -> ConnectorError:
     """The shared error a pytrends exception stands for, its message redacted."""
     # Matched by name: the real class needs a response object to construct.
-    if type(exc).__name__ == "TooManyRequestsError":
+    name = type(exc).__name__
+    if name == "TooManyRequestsError":
         return RateLimited(redact(exc), source="pytrends")
-    return DataFetchError(redact(exc))
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if name == "ResponseError" and isinstance(status, int) and status >= 500:
+        return SourceDown(redact(exc), source="pytrends", status=status)
+    # requests' ConnectionError and Timeout are OSErrors: SourceDown.
+    return error_for_exception(exc, source="pytrends") or DataFetchError(redact(exc))
 
 
 class PyTrendsClient:

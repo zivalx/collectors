@@ -15,27 +15,53 @@ from connectors.common.exceptions import (
     DataFetchError,
     NotFound,
     RateLimited,
+    SourceDown,
+    SourceError,
 )
+from connectors.common.classify import error_for_exception
 from connectors.common.redact import redact
 
 logger = logging.getLogger(__name__)
 
-# Telethon exception class names; matched by name so the mapping needs no SDK.
+# Telethon exception class names, the class's own or a base class's (the RPC
+# families); matched by name so the mapping needs no SDK.
 _ERRORS = {
     "FloodWaitError": RateLimited,
     "ChannelPrivateError": Blocked,
     "UsernameNotOccupiedError": NotFound,
     "UsernameInvalidError": NotFound,
     "AuthKeyUnregisteredError": AuthFailed,
+    # FloodPremiumWaitError, SlowModeWaitError...; like FloodWaitError, all carry .seconds.
+    "FloodError": RateLimited,
+    "UnauthorizedError": AuthFailed,
+    "ForbiddenError": Blocked,
+    "ServerError": SourceDown,
+    "TimedOutError": SourceDown,
 }
+# get_entity raises a ValueError with these, from UsernameNotOccupiedError or alone.
+_NOT_FOUND_TEXT = ("No user has", "Cannot find any entity")
+
+
+def _error_class(exc: BaseException) -> type[SourceError] | None:
+    for cls in type(exc).__mro__:
+        if cls.__name__ in _ERRORS:
+            return _ERRORS[cls.__name__]
+    return None
 
 
 def _classify(exc: BaseException) -> ConnectorError:
     """The shared error a Telethon exception stands for, its message redacted."""
     message = redact(exc)
-    error_class = _ERRORS.get(type(exc).__name__)
+    error_class = _error_class(exc)
+    if error_class is None and isinstance(exc, ValueError):
+        cause = exc.__cause__
+        if (cause is not None and _error_class(cause) is NotFound) or any(
+            text in message for text in _NOT_FOUND_TEXT
+        ):
+            error_class = NotFound
     if error_class is None:
-        return DataFetchError(message)
+        # Timeouts and connection errors are SourceDown.
+        return error_for_exception(exc, source="telegram") or DataFetchError(message)
     return error_class(
         message,
         source="telegram",
