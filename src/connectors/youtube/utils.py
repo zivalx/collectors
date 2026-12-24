@@ -4,6 +4,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
+from connectors.common.classify import error_for_exception
 from connectors.common.exceptions import (
     Blocked,
     ConnectorError,
@@ -12,7 +13,6 @@ from connectors.common.exceptions import (
     RateLimited,
     SourceDown,
 )
-from connectors.common.classify import error_for_exception
 from connectors.common.redact import redact
 
 _BLOCK_MARKERS = (

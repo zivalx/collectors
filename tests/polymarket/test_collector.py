@@ -195,8 +195,8 @@ class TestFetchPricesNeverZero:
     async def test_missing_or_bad_price_skips_the_token(self, price, midpoint):
         collector = PolymarketCollector(PolymarketClientConfig())
         spec = PriceCollectSpec(token_ids=["bad", "good"])
-        with patch("connectors.polymarket.collector.CLOBClient") as MockCLOB:
-            MockCLOB.return_value = _clob(
+        with patch("connectors.polymarket.collector.CLOBClient") as mock_clob_class:
+            mock_clob_class.return_value = _clob(
                 [price, {"price": "0.65"}], [midpoint, {"midpoint": "0.64"}]
             )
             result = await collector.fetch_prices(spec)
@@ -207,8 +207,8 @@ class TestFetchPricesNeverZero:
     async def test_every_token_failing_is_a_failed_result(self):
         collector = PolymarketCollector(PolymarketClientConfig())
         spec = PriceCollectSpec(token_ids=["a", "b"])
-        with patch("connectors.polymarket.collector.CLOBClient") as MockCLOB:
-            MockCLOB.return_value = _clob(
+        with patch("connectors.polymarket.collector.CLOBClient") as mock_clob_class:
+            mock_clob_class.return_value = _clob(
                 [DataFetchError("cooling down"), {}], [{"midpoint": "0.5"}] * 2
             )
             result = await collector.fetch_prices(spec)
