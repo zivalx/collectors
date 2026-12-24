@@ -90,6 +90,15 @@ async def test_search_posts_bad_shape(body):
     assert (await breaker.status()).consecutive_failures == 1
 
 
+async def test_post_missing_id_or_date_is_skipped_with_a_warning(caplog):
+    body = {"data": [post(1, 10), {"id": "p2"}, {"created_utc": 12}, "x", post(4, 13)]}
+    a, _, _, breaker = make(lambda request: httpx.Response(200, json=body))
+    posts = await a.search_posts("stocks", after=1, before=20)
+    assert [p.id for p in posts] == ["p1", "p4"]
+    assert "skipped 3 malformed posts" in caplog.text
+    assert (await breaker.status()).consecutive_failures == 0
+
+
 async def test_iter_posts_pages_within_window():
     base = epoch(2026, 11, 1)
     page1 = [post(i, base + i) for i in range(100)]
@@ -110,6 +119,14 @@ async def test_iter_posts_stops_when_a_full_page_brings_nothing_new():
     full = [post(i, base) for i in range(100)]
     a, seen, _, _ = make(pages(full, full))
     posts = [p async for p in a.iter_posts("stocks", date(2026, 11, 1), date(2026, 11, 8))]
+    assert len(posts) == 100 and len(seen) == 2
+
+
+async def test_iter_posts_follows_a_full_page_with_a_skipped_post():
+    base = epoch(2026, 11, 1)
+    full = [post(i, base + i) for i in range(99)] + [{"id": "broken"}]
+    a, seen, _, _ = make(pages(full, [post(200, base + 200)]))
+    posts = [p async for p in a.iter_posts("stocks", date(2026, 11, 1), date(2026, 11, 2))]
     assert len(posts) == 100 and len(seen) == 2
 
 
@@ -145,6 +162,16 @@ async def test_422_is_rate_limited_and_retried_with_reset():
     a, seen, sleep, _ = make(lambda request: responses.pop(0))
     assert await a.search_posts("stocks", after=1, before=2) == []
     assert sleep.calls[0] == 5.0 and len(seen) == 2
+
+
+async def test_rate_limit_waits_up_to_five_minutes():
+    responses = [
+        httpx.Response(422, headers={"Retry-After": "290"}),
+        httpx.Response(200, json={"data": []}),
+    ]
+    a, seen, sleep, _ = make(lambda request: responses.pop(0))
+    assert await a.search_posts("stocks", after=1, before=2) == []
+    assert sleep.calls[0] == pytest.approx(290.0) and len(seen) == 2
 
 
 async def test_422_every_time_ends_as_rate_limited():

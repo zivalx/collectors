@@ -154,10 +154,12 @@ async def test_client_closes_only_what_it_built(module, cls, config):
 
 
 async def test_gnews_403_is_rate_limited():
+    # The daily quota: raised at once with a long wait, no retries burnt.
     http, seen = gnews_http((403, {"json": {"errors": ["quota"]}}))
-    with pytest.raises(RateLimited):
+    with pytest.raises(RateLimited) as caught:
         await gnews_client.GNewsClient(GNEWS_CONFIG, http=http).search("q")
-    assert len(seen) == 3
+    assert len(seen) == 1
+    assert (caught.value.retry_after, caught.value.status) == (3600, 403)
 
 
 async def test_gnews_401_auth_failed_and_key_redacted():
@@ -246,6 +248,22 @@ async def test_youtube_channel_errors_are_classified():
                side_effect=Exception("Sign in to confirm you're not a bot")):
         with pytest.raises(Blocked, match="Error fetching channel @x"):
             await client.get_channel_videos("@x")
+
+
+@pytest.mark.parametrize(
+    "message, expected, attempts",
+    [("HTTP Error 429: Too Many Requests", RateLimited, 3), ("Video unavailable", NotFound, 1)],
+)
+async def test_youtube_channel_videos_retries_rate_limits(message, expected, attempts):
+    client = YouTubeClient(YouTubeClientConfig(whisper_model=""))
+    ydl = MagicMock()
+    extract = ydl.__enter__.return_value.extract_info
+    extract.side_effect = Exception(message)
+    with patch("connectors.youtube.client.yt_dlp.YoutubeDL", return_value=ydl), \
+         patch.object(YouTubeClient.get_channel_videos.retry, "sleep", AsyncMock()):
+        with pytest.raises(expected, match="Error fetching channel @x"):
+            await client.get_channel_videos("@x")
+    assert extract.call_count == attempts
 
 
 def test_youtube_apply_cookies_is_not_retried():

@@ -99,7 +99,7 @@ async def test_agreement_flow_then_search():
     assert form["submitted_start_date"] == ["08/28/2026 00:00:00"]
     assert form["csrfmiddlewaretoken"] == ["COOKIETOKEN"]
     assert data_req.headers["Referer"] == "https://efdsearch.senate.gov/search/"
-    assert data_req.headers["User-Agent"].startswith("trender/")
+    assert data_req.headers["User-Agent"].startswith("connectors/0.2 (")
 
     assert [(r.report_id, r.kind, r.filed_on) for r in refs] == [
         ("1a2b3c4d-0000-4000-8000-000000000001", "electronic", date(2026, 11, 21)),
@@ -267,8 +267,10 @@ async def test_report_that_keeps_bouncing_is_an_agreement_error():
         httpx.Response(200, text="<html>oops</html>"),
         httpx.Response(200, json=[1]),
         httpx.Response(200, json={"error": "nope"}),
+        # A layout change: rows arrive, but none has a PTR link and a date.
+        httpx.Response(200, json={"recordsTotal": 1, "data": [["A", "B", "C", "PTR", "soon"]]}),
     ],
-    ids=["not-json", "not-an-object", "no-rows"],
+    ids=["not-json", "not-an-object", "no-rows", "no-parsable-rows"],
 )
 async def test_unusable_search_payload_is_bad_data_and_counted(response):
     efd = FakeEfd()
@@ -325,7 +327,7 @@ async def test_chambers_have_separate_breakers():
 
 
 def test_user_agent():
-    assert user_agent("Jane jane@example.com") == "trender/0.1 (Jane jane@example.com)"
+    assert user_agent("Jane jane@example.com") == "connectors/0.2 (Jane jane@example.com)"
     assert user_agent("x@example.com", app="other/1") == "other/1 (x@example.com)"
     assert user_agent("  ") == user_agent(None) == GENERIC_UA
     assert GENERIC_UA == "connectors/0.2 (congress disclosures reader)"

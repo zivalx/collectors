@@ -37,6 +37,7 @@ def calls(monkeypatch):
         return {symbol: {DAY: 1.0} for symbol in symbols}
 
     monkeypatch.setattr(bulk, "_download_chunk", fake)
+    monkeypatch.setattr(bulk, "_import_extra", lambda: None)  # yfinance need not be installed
     return calls
 
 
@@ -51,6 +52,7 @@ async def test_chunks_and_missing(calls):
 
 async def test_symbol_absent_from_a_chunk_is_missing(monkeypatch):
     monkeypatch.setattr(bulk, "_download_chunk", lambda symbols, period: {"A": {DAY: 2.0}})
+    monkeypatch.setattr(bulk, "_import_extra", lambda: None)
     r = await bulk.download_closes(["A", "B", "A"], period="1mo")
     assert r.closes == {"A": {DAY: 2.0}} and r.missing == ["B"]
 
@@ -96,6 +98,14 @@ async def test_missing_extra_is_a_config_error(monkeypatch):
     monkeypatch.setitem(sys.modules, "yfinance", None)
     with pytest.raises(InvalidConfigError, match=r"install connectors\[yahoo-bulk\]"):
         await bulk.download_closes(["A"])
+
+
+async def test_missing_extra_is_not_recorded_on_the_yahoo_breaker(monkeypatch):
+    monkeypatch.setitem(sys.modules, "yfinance", None)
+    with pytest.raises(InvalidConfigError):
+        await bulk.download_closes(["A"])
+    status = await guard.breaker_for("yahoo").status()
+    assert status.last_failure_class is None and status.consecutive_failures == 0
 
 
 def fake_yfinance(monkeypatch, frame):

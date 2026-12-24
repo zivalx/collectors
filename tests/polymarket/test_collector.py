@@ -177,6 +177,45 @@ class TestFetchPrices:
         assert len(result.prices) == 1
 
 
+def _clob(prices, midpoints):
+    mock_instance = AsyncMock()
+    mock_instance.get_price = AsyncMock(side_effect=prices)
+    mock_instance.get_midpoint = AsyncMock(side_effect=midpoints)
+    mock_instance.__aenter__ = AsyncMock(return_value=mock_instance)
+    mock_instance.__aexit__ = AsyncMock(return_value=None)
+    return mock_instance
+
+
+class TestFetchPricesNeverZero:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "price, midpoint",
+        [({}, {"midpoint": "0.5"}), ({"price": "0.5"}, {}), ({"price": "n/a"}, {"midpoint": "0.5"})],
+    )
+    async def test_missing_or_bad_price_skips_the_token(self, price, midpoint):
+        collector = PolymarketCollector(PolymarketClientConfig())
+        spec = PriceCollectSpec(token_ids=["bad", "good"])
+        with patch("connectors.polymarket.collector.CLOBClient") as MockCLOB:
+            MockCLOB.return_value = _clob(
+                [price, {"price": "0.65"}], [midpoint, {"midpoint": "0.64"}]
+            )
+            result = await collector.fetch_prices(spec)
+        assert result.status == "success"
+        assert [(p.token_id, p.ask, p.midpoint) for p in result.prices] == [("good", 0.65, 0.64)]
+
+    @pytest.mark.asyncio
+    async def test_every_token_failing_is_a_failed_result(self):
+        collector = PolymarketCollector(PolymarketClientConfig())
+        spec = PriceCollectSpec(token_ids=["a", "b"])
+        with patch("connectors.polymarket.collector.CLOBClient") as MockCLOB:
+            MockCLOB.return_value = _clob(
+                [DataFetchError("cooling down"), {}], [{"midpoint": "0.5"}] * 2
+            )
+            result = await collector.fetch_prices(spec)
+        assert result.status == "failed" and result.prices == []
+        assert "2 tokens" in result.error
+
+
 class TestFetchTradeHistory:
     @pytest.mark.asyncio
     async def test_fetch_trade_history_success(self):

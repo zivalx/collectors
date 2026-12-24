@@ -212,6 +212,8 @@ class SenateSession:
                 parsed[:] = [parse_search_rows(data)]
             except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
                 raise BadData(f"{SOURCE}: unexpected search payload", source=SOURCE) from None
+            if data["data"] and not parsed[0][0]:  # rows, yet none readable: a layout change
+                raise BadData(f"{SOURCE}: no readable rows in search page", source=SOURCE)
 
         await self.http.post(DATA_URL, data=form, headers={"Referer": SEARCH_URL}, validate=read)
         return parsed[0]

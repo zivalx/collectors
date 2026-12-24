@@ -58,6 +58,19 @@ async def test_polygon_status_not_ok_is_not_found():
         await pg.get_movers("gainers")
 
 
+async def test_polygon_delayed_status_is_data():
+    # Lower plans answer "DELAYED" with valid results.
+    def delayed(name):
+        return serve({**fixture_json(f"polygon/{name}.json"), "status": "DELAYED"})
+
+    pg, _, _ = client(delayed("prev"))
+    assert (await pg.get_previous_close("AAPL")).close == 1.5
+    pg, _, _ = client(delayed("snapshot"))
+    assert (await pg.get_snapshot("AAPL")).symbol == "AAPL"
+    pg, _, _ = client(delayed("gainers"))
+    assert [m.symbol for m in await pg.get_movers("gainers")] == ["AAA", "BBB"]
+
+
 async def test_polygon_snapshot():
     pg, seen, _ = client(fixture("polygon/snapshot.json"))
     snap = await pg.get_snapshot("AAPL")

@@ -115,6 +115,21 @@ async def test_marketaux_bad_shape_is_bad_data(body):
         await mx.get_news()
 
 
+async def test_marketaux_every_article_incomplete_is_bad_data_and_counted():
+    # A field rename leaves every article without its url: not an empty news day.
+    renamed = {"title": "t", "link": "https://news.example.invalid/x", "published_at": "x"}
+    mx, seen, breaker = client(serve({"data": [renamed, renamed]}))
+    with pytest.raises(BadData, match="no complete articles"):
+        await mx.get_news()
+    assert len(seen) == 1
+    assert (await breaker.status()).consecutive_failures == 1
+
+
+async def test_marketaux_empty_page_is_still_success():
+    mx, _, _ = client(serve({"data": []}))
+    assert await mx.get_news() == []
+
+
 async def test_marketaux_402_rate_limited():
     mx, seen, _ = client(serve({"error": {"code": "usage_limit_reached"}}, status=402))
     with pytest.raises(RateLimited) as ei:

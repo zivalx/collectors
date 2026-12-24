@@ -19,14 +19,20 @@ DEFAULT_USER_AGENT = "connectors/0.2 (+https://github.com/zivalx/collectors)"
 _IGNORED_TAGS = ("sup", "style")
 
 
+# The columns read, by their header text. A missing one is a changed layout.
+_SYMBOL, _NAME, _SECTOR = "Symbol", "Security", "GICS Sector"
+
+
 class _ConstituentsTable(HTMLParser):
-    """Collects the text of each `td` of each row of `table#constituents`."""
+    """Collects the text of each `td`, and of each `th`, of each row of `table#constituents`."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.rows: list[list[str]] = []
+        self.rows: list[list[str]] = []  # `td` texts per row
+        self.header_rows: list[list[str]] = []  # `th` texts per row
         self._depth = 0  # tables open, counting from ours
         self._cell: list[str] | None = None
+        self._into: list[list[str]] = self.rows  # where the open cell's text goes
         self._ignored = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -38,12 +44,13 @@ class _ConstituentsTable(HTMLParser):
         elif self._depth == 1 and tag == "tr":
             self._cell, self._ignored = None, 0
             self.rows.append([])
+            self.header_rows.append([])
         elif self._depth == 1 and tag in ("td", "th"):
             self._cell, self._ignored = None, 0
-            # Header rows are all `th`, so they end up empty.
-            if tag == "td" and self.rows:
+            if self.rows:
+                self._into = self.rows if tag == "td" else self.header_rows
                 self._cell = []
-                self.rows[-1].append("")
+                self._into[-1].append("")
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "table" and self._depth:
@@ -56,25 +63,42 @@ class _ConstituentsTable(HTMLParser):
     def handle_data(self, data: str) -> None:
         if self._depth == 1 and self._cell is not None and not self._ignored:
             self._cell.append(data)
-            self.rows[-1][-1] = " ".join("".join(self._cell).split())
+            self._into[-1][-1] = " ".join("".join(self._cell).split())
+
+    @property
+    def header(self) -> list[str]:
+        """The first row's worth of `th` texts, or [] if there is none."""
+        return next((row for row in self.header_rows if row), [])
 
 
 def parse_constituents_html(html: str) -> list[Constituent]:
-    """The rows of `table#constituents`; empty if the page has no such table."""
+    """The rows of `table#constituents`; empty if the page has no such table.
+
+    Columns are found by their header (Symbol, Security, GICS Sector); a table
+    without all three is `BadData`, so a changed layout never passes as data.
+    """
     table = _ConstituentsTable()
     table.feed(html)
     table.close()
+    if not table.rows:
+        return []
+    header = table.header
+    try:
+        symbol, name, sector = (header.index(column) for column in (_SYMBOL, _NAME, _SECTOR))
+    except ValueError:
+        raise BadData(
+            f"{SOURCE}: unexpected constituents header {header[:5]}", source=SOURCE
+        ) from None
     constituents = []
     for cells in table.rows:
-        if len(cells) < 2 or not cells[0] or not cells[1]:
+        if len(cells) <= max(symbol, name) or not cells[symbol] or not cells[name]:
             continue
-        sector = cells[2] if len(cells) > 2 else ""
         constituents.append(
             Constituent(
-                symbol=cells[0].replace(".", "-"),
-                wiki_symbol=cells[0],
-                name=cells[1],
-                sector=sector or None,
+                symbol=cells[symbol].replace(".", "-"),
+                wiki_symbol=cells[symbol],
+                name=cells[name],
+                sector=(cells[sector] if len(cells) > sector else "") or None,
             )
         )
     return constituents

@@ -260,6 +260,17 @@ async def test_house_index_unreadable_zip_is_bad_data_and_counted(body):
     assert len(seen) == 1
 
 
+@pytest.mark.parametrize(
+    "body, reason",
+    [(b"<html>maintenance</html>", "not a zip"), (index_zip("other.xml"), "has no XML")],
+)
+async def test_house_index_error_keeps_its_reason(body, reason):
+    house, _, _ = make(lambda request: httpx.Response(200, content=body))
+    with pytest.raises(PtrParseError, match=reason) as caught:
+        await house.fetch_index(2026)
+    assert caught.value.source == "congress_house"
+
+
 async def test_house_index_corrupt_member_is_bad_data():
     body = bytearray(index_zip())
     body[60] ^= 0xFF  # inside the stored member: the CRC check fails
@@ -288,6 +299,20 @@ async def test_broken_pdf_is_unreadable_and_not_counted():
     for _ in range(2):
         assert await house.fetch_ptr(PDF_URL) == ParsedReport(readable=False)
     assert len(seen) == 2
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b"<html><title>Please wait</title></html>", b""],
+    ids=["html-interstitial", "empty"],
+)
+async def test_ptr_body_that_is_not_a_pdf_is_bad_data_and_counted(body):
+    house, seen, _ = make(lambda request: httpx.Response(200, content=body), threshold=1)
+    with pytest.raises(BadData, match="not a PDF"):
+        await house.fetch_ptr(PDF_URL)
+    with pytest.raises(SourceCoolingDown):
+        await house.fetch_ptr(PDF_URL)
+    assert len(seen) == 1
 
 
 async def test_missing_pypdf_is_a_config_error_before_any_request(monkeypatch):

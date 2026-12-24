@@ -26,13 +26,19 @@ def _classify(exc: BaseException) -> SourceError | None:
     return None
 
 
-def _download_chunk(symbols: list[str], period: str) -> dict[str, dict[date, float]]:
-    """Blocking. Symbols without any close are left out."""
+def _import_extra() -> tuple:
+    """(pandas, yfinance), or InvalidConfigError if the extra is not installed."""
     try:
         import pandas as pd
         import yfinance as yf
     except ImportError:
         raise InvalidConfigError("install connectors[yahoo-bulk]") from None
+    return pd, yf
+
+
+def _download_chunk(symbols: list[str], period: str) -> dict[str, dict[date, float]]:
+    """Blocking. Symbols without any close are left out."""
+    pd, yf = _import_extra()
 
     data = yf.download(
         symbols,
@@ -76,6 +82,9 @@ async def download_closes(
     if chunk_size < 1:
         raise InvalidConfigError("chunk_size must be at least 1")
     wanted = list(dict.fromkeys(symbols))
+    if wanted:
+        # Before the guard: a missing extra is not the source's doing.
+        await asyncio.to_thread(_import_extra)
     closes: dict[str, dict[date, float]] = {}
     for start in range(0, len(wanted), chunk_size):
         chunk = wanted[start : start + chunk_size]

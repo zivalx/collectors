@@ -145,6 +145,7 @@ class YouTubeClient:
         session.cookies = jar
         return YouTubeTranscriptApi(http_client=session)
 
+    @with_retry(max_attempts=3)
     async def get_channel_videos(
         self,
         channel_name: str,

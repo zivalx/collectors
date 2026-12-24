@@ -57,6 +57,10 @@ def _snapshot(ticker: Any) -> TickerSnapshot:
     )
 
 
+# "DELAYED" is the answer of plans without real-time data; its results are valid.
+_ANSWERED = ("OK", "DELAYED")
+
+
 def _not_found() -> NotFound:
     return NotFound(f"{SOURCE}: no data", source=SOURCE)
 
@@ -81,7 +85,7 @@ class PolygonClient:
 
     async def get_previous_close(self, symbol: str) -> DailyAgg:
         def parse(data: Any) -> DailyAgg | None:
-            if data.get("status") != "OK" or not data.get("results"):
+            if data.get("status") not in _ANSWERED or not data.get("results"):
                 return None
             bar = data["results"][0]
             return DailyAgg(
@@ -102,7 +106,7 @@ class PolygonClient:
 
     async def get_snapshot(self, symbol: str) -> TickerSnapshot:
         def parse(data: Any) -> TickerSnapshot | None:
-            if data.get("status") != "OK" or not data.get("ticker"):
+            if data.get("status") not in _ANSWERED or not data.get("ticker"):
                 return None
             return _snapshot(data["ticker"])
 
@@ -114,7 +118,7 @@ class PolygonClient:
             raise InvalidConfigError("direction is gainers or losers")
 
         def parse(data: Any) -> list[TickerSnapshot] | None:
-            if data.get("status") != "OK":
+            if data.get("status") not in _ANSWERED:
                 return None
             return [_snapshot(t) for t in data.get("tickers") or [] if t.get("ticker")]
 

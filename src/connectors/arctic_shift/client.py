@@ -4,6 +4,7 @@ It needs no credentials and asks for patience: one request every eight seconds, 
 a 422 "Timeout. Maybe slow down a bit" in bursts.
 """
 
+import logging
 from collections.abc import AsyncIterator
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -12,8 +13,10 @@ from pydantic import Field
 
 from connectors.arctic_shift.models import ArchivePost
 from connectors.common.config import BaseClientConfig
-from connectors.common.exceptions import RateLimited
+from connectors.common.exceptions import BadData, RateLimited
 from connectors.common.source_client import RetryPolicy, SourceClient
+
+logger = logging.getLogger(__name__)
 
 SOURCE = "arctic_shift"
 API_ROOT = "https://arctic-shift.photon-reddit.com/api"
@@ -35,7 +38,10 @@ def _build_http(config: ArcticShiftConfig, **overrides: Any) -> SourceClient:
         "headers": {"User-Agent": config.user_agent},
         "timeout": config.timeout,
         "per_second": config.requests_per_second,
-        "retry": RetryPolicy(max_attempts=6, base_delay=15.0, max_delay=300.0),
+        # The archive asks for long pauses: a wait of up to five minutes is waited out.
+        "retry": RetryPolicy(
+            max_attempts=6, base_delay=15.0, max_delay=300.0, max_retry_after=300.0
+        ),
         "status_map": {422: RateLimited},
     }
     return SourceClient(SOURCE, **{**settings, **overrides})
@@ -45,11 +51,27 @@ def _epoch(day: date) -> int:
     return int(datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp())
 
 
-def _parse_posts(data: Any) -> list[ArchivePost]:
-    posts = data["data"]
-    if not isinstance(posts, list):
+def _post(raw: Any) -> ArchivePost | None:
+    """The post, or None if it lacks a usable id or creation time."""
+    try:
+        return ArchivePost(id=raw["id"], created_utc=raw["created_utc"], raw=raw)
+    except (KeyError, TypeError, ValueError):  # pydantic's ValidationError is a ValueError
+        return None
+
+
+def _parse_posts(data: Any) -> tuple[list[ArchivePost], int]:
+    """(the page's posts, how many it held). A malformed post is skipped; a page of
+    nothing but is BadData."""
+    raw_posts = data["data"]
+    if not isinstance(raw_posts, list):
         raise TypeError("data is not a list")
-    return [ArchivePost(id=p["id"], created_utc=p["created_utc"], raw=p) for p in posts]
+    posts = [post for raw in raw_posts if (post := _post(raw)) is not None]
+    skipped = len(raw_posts) - len(posts)
+    if skipped and not posts:
+        raise BadData(f"{SOURCE}: no readable posts in {skipped}", source=SOURCE)
+    if skipped:
+        logger.warning("%s skipped %d malformed posts", SOURCE, skipped)
+    return posts, len(raw_posts)
 
 
 def _parse_tree(data: Any) -> dict:
@@ -87,7 +109,16 @@ class ArcticShiftClient:
         limit: int = PAGE_SIZE,
         sort: str = "asc",
     ) -> list[ArchivePost]:
-        """One page of the posts created between `after` and `before` (epoch seconds)."""
+        """One page of the posts created between `after` and `before` (epoch seconds).
+
+        A post without an id or creation time is skipped, with a warning.
+        """
+        posts, _ = await self._page(subreddit, after, before, limit, sort)
+        return posts
+
+    async def _page(
+        self, subreddit: str, after: int, before: int, limit: int, sort: str
+    ) -> tuple[list[ArchivePost], int]:
         return await self._http.get_parsed(
             f"{API_ROOT}/posts/search",
             _parse_posts,
@@ -117,14 +148,14 @@ class ArcticShiftClient:
             after, before = _epoch(day), _epoch(next_day)
             day = next_day
             while True:
-                page = await self.search_posts(subreddit, after=after, before=before)
+                page, size = await self._page(subreddit, after, before, PAGE_SIZE, "asc")
                 found_new = False
                 for post in page:
                     if post.id not in seen:
                         seen.add(post.id)
                         found_new = True
                         yield post
-                if len(page) < PAGE_SIZE or not found_new:
+                if size < PAGE_SIZE or not found_new:  # size counts skipped posts too
                     break
                 after = int(max(post.created_utc for post in page)) - 1
 

@@ -16,7 +16,8 @@ PER_SECOND = 1.0
 GENERIC_UA = "connectors/0.2 (congress disclosures reader)"
 
 
-def user_agent(identity: str | None, app: str = "trender/0.1") -> str:
+def user_agent(identity: str | None, app: str = "connectors/0.2") -> str:
+    """`"<app> (<identity>)"`; pass your app's name and version as `app`."""
     identity = (identity or "").strip()
     return f"{app} ({identity})" if identity else GENERIC_UA
 

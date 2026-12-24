@@ -316,6 +316,15 @@ class HouseIndex:
     not_modified: bool
 
 
+def _check_pdf(response: httpx.Response) -> None:
+    """An HTML interstitial or an empty 200 is the source's fault, not an unreadable PDF.
+
+    Readers accept the header anywhere in the first 1024 bytes, so this does too.
+    """
+    if b"%PDF" not in response.content[:1024]:
+        raise BadData(f"{SOURCE}: PTR body is not a PDF", source=SOURCE)
+
+
 class HouseClient:
     """The House Clerk through the source guard. Errors are `SourceError`s."""
 
@@ -341,6 +350,8 @@ class HouseClient:
                 return
             try:
                 refs[:] = read_index_zip(response.content, year)
+            except PtrParseError as e:  # keep the reason: not a zip, no XML, not XML...
+                raise PtrParseError(f"{SOURCE}: {e}", source=SOURCE) from None
             except Exception:  # zipfile and zlib raise many kinds on a damaged file
                 raise PtrParseError("House index cannot be read", source=SOURCE) from None
 
@@ -360,7 +371,7 @@ class HouseClient:
         """A PTR PDF's rows; `readable=False` if there is no text to read."""
         # Before the request: a missing extra is not the source's doing.
         await asyncio.to_thread(_import_pypdf)
-        response = await self.http.get(url)
+        response = await self.http.get(url, validate=_check_pdf)
         try:
             return await asyncio.to_thread(parse_house_ptr_pdf, response.content)
         except PtrParseError:

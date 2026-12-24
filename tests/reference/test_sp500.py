@@ -69,7 +69,7 @@ def test_parse_reads_only_the_constituents_table():
 
 def test_parse_copes_with_omitted_end_tags_nested_tables_and_no_sector():
     html = (
-        '<table id="constituents"><tr><th>Symbol<th>Security'
+        '<table id="constituents"><tr><th>Symbol<th>Security<th>GICS Sector'
         "<tr><td>AAA<td>Alpha<table><tr><td>inner</td></tr></table><td>"
         "<tr><td>BBB<td>Beta<sup>[2]</table>"
         "<table><tr><td>CCC<td>Gamma</table>"
@@ -78,6 +78,43 @@ def test_parse_copes_with_omitted_end_tags_nested_tables_and_no_sector():
         ("AAA", "Alpha", None),
         ("BBB", "Beta", None),
     ]
+
+
+def test_parse_reads_columns_by_header_name():
+    html = (
+        '<table id="constituents"><tr><th>Security</th><th>GICS Sector<sup>[a]</sup></th>'
+        "<th>Symbol</th></tr><tr><td>3M</td><td>Industrials</td><td>MMM</td></tr></table>"
+    )
+    assert [(r.symbol, r.name, r.sector) for r in parse_constituents_html(html)] == [
+        ("MMM", "3M", "Industrials")
+    ]
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "<th>Ticker</th><th>Security</th><th>GICS Sector</th>",
+        "<th>Symbol</th><th>Company</th><th>GICS Sector</th>",
+        "<th>Symbol</th><th>Security</th><th>Sector</th>",
+        "",
+    ],
+    ids=["no-symbol", "no-security", "no-sector", "no-header"],
+)
+def test_parse_unknown_header_is_bad_data(header):
+    html = (
+        f'<table id="constituents"><tr>{header}</tr>'
+        "<tr><td>MMM</td><td>3M</td><td>Industrials</td></tr></table>"
+    )
+    with pytest.raises(BadData, match="header"):
+        parse_constituents_html(html)
+
+
+async def test_changed_header_is_bad_data_on_the_breaker():
+    html = table(503).replace("<th>Security</th>", "<th>Company</th>")
+    http, seen, breaker = http_for(html)
+    with pytest.raises(BadData):
+        await fetch_sp500_constituents(http=http)
+    assert len(seen) == 1 and (await breaker.status()).consecutive_failures == 1
 
 
 async def test_too_few_constituents_is_incomplete():

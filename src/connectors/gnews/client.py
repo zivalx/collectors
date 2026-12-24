@@ -20,16 +20,24 @@ def _build_http(config: GNewsClientConfig, **overrides: Any) -> SourceClient:
         "headers": {"User-Agent": "Connectors/1.0"},
         "timeout": config.timeout,
         "retry": RetryPolicy(max_attempts=3, base_delay=2.0, max_delay=10.0),
-        # GNews answers 403 when the daily quota is used up.
-        "status_map": {403: RateLimited},
         "secrets": [config.api_key],
     }
     return SourceClient(SOURCE, **{**settings, **overrides})
 
 
+# GNews answers 403 when the daily quota is used up: retrying cannot help, so the
+# wait is long enough to give up at once and cool the source down.
+QUOTA_RETRY_AFTER = 3600.0
+
+
 def _check_key(response: httpx.Response) -> None:
     if response.status_code == 401:
         raise AuthFailed("Invalid GNews API key", source=SOURCE, status=401)
+    if response.status_code == 403:
+        raise RateLimited(
+            "GNews daily quota used up", source=SOURCE, status=403,
+            retry_after=QUOTA_RETRY_AFTER,
+        )
 
 
 def _payload(data: Any) -> Dict[str, Any]:
@@ -137,7 +145,7 @@ class GNewsClient:
             f"{self.BASE_URL}/search",
             _payload,
             params=params,
-            pass_statuses=(401,),
+            pass_statuses=(401, 403),
             validate=_check_key,
         )
 

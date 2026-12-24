@@ -8,7 +8,7 @@ from typing import Any
 from pydantic import Field
 
 from connectors.common.config import BaseClientConfig
-from connectors.common.exceptions import RateLimited
+from connectors.common.exceptions import BadData, RateLimited
 from connectors.common.source_client import SourceClient
 from connectors.marketaux.models import MarketauxArticle, MarketauxEntity
 
@@ -67,6 +67,8 @@ def _parse(data: Any) -> tuple[list[MarketauxArticle], int]:
     if not isinstance(items, list):
         raise TypeError("data is not a list")
     complete = [item for item in items if all(item.get(key) for key in _REQUIRED)]
+    if items and not complete:  # a renamed field, not a quiet news day
+        raise BadData(f"{SOURCE}: no complete articles in {len(items)}", source=SOURCE)
     return [_article(item) for item in complete], len(items) - len(complete)
 
 
