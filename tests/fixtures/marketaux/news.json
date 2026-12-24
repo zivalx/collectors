@@ -1,0 +1,24 @@
+{
+  "meta": {"found": 2, "returned": 2, "limit": 50, "page": 1},
+  "data": [
+    {
+      "uuid": "00000000-0000-0000-0000-000000000001",
+      "title": "Apple ships a thing",
+      "description": "A description.",
+      "snippet": "A snippet.",
+      "url": "https://news.example.invalid/apple",
+      "source": "example.invalid",
+      "published_at": "2026-12-23T14:30:00.000000Z",
+      "sentiment_score": 6.5,
+      "entities": [
+        {"symbol": "AAPL", "name": "Apple Inc.", "sentiment_score": 0.82, "match_score": 41.7}
+      ]
+    },
+    {
+      "uuid": "00000000-0000-0000-0000-000000000002",
+      "title": "An article with no link",
+      "published_at": "2026-12-23T15:00:00.000000Z",
+      "entities": []
+    }
+  ]
+}
