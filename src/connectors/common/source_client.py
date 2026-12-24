@@ -53,12 +53,18 @@ class RetryPolicy:
             raise ValueError(f"max_attempts must be at least 1, got {self.max_attempts}")
 
     def delay(self, attempt: int, retry_after: float | None, roll: float) -> float:
-        """Seconds to wait after failed attempt number `attempt`; `roll` is in [0, 1)."""
+        """Seconds to wait after failed attempt number `attempt`; `roll` is in [0, 1).
+
+        Never less than `retry_after`. Jitter takes the wait no further than
+        `max_retry_after`; a `retry_after` above that is returned as it is, and
+        the caller gives up instead of waiting.
+        """
         if retry_after is None:
             backoff = min(self.base_delay * 2 ** (attempt - 1), self.max_delay)
             return backoff * (1 + self.jitter * (2 * roll - 1))
         # Jitter only lengthens: the source asked for at least this long.
-        return min(retry_after * (1 + self.jitter * roll), self.max_retry_after)
+        jittered = retry_after * (1 + self.jitter * roll)
+        return max(retry_after, min(jittered, self.max_retry_after))
 
 
 class SourceClient:
@@ -174,12 +180,18 @@ class SourceClient:
     ) -> Any:
         """GET and decode JSON. Invalid JSON is `BadData`.
 
+        A status in `pass_statuses` gives None: its body is not decoded.
+
         `validate_json` checks the decoded data, as `validate` does the response.
         """
+
+        passed = kw.get("pass_statuses", ())
 
         def check(response: httpx.Response) -> Any:
             if validate is not None:
                 validate(response)
+            if response.status_code in passed:
+                return None
             try:
                 data = response.json()
             except ValueError:
@@ -230,7 +242,16 @@ class SourceClient:
     async def _send(
         self, method: str, url: str, host: str, attempt: int, send: Mapping[str, Any]
     ) -> httpx.Response:
-        """One paced request, with transport failures mapped and one log line."""
+        """One paced request, with transport failures mapped and one log line.
+
+        A host paused for longer than we would wait is not called at all.
+        """
+        paused = self._pacer.paused_for(host)
+        if paused > self._retry.max_retry_after:
+            self._log(host, RateLimited.__name__, attempt)
+            raise RateLimited(
+                f"{self.source}: host paused", source=self.source, retry_after=paused
+            )
         await self._pacer.acquire(host, self._sleep)
         token = _sending.set(self._secrets)
         try:
@@ -266,7 +287,7 @@ class SourceClient:
             now_epoch=self._clock_epoch(),
         )
         if error is not None:
-            raise error
+            raise error from None
 
     def _checked(
         self, check: Callable[[httpx.Response], T], response: httpx.Response

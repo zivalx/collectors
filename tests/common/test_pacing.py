@@ -91,3 +91,14 @@ def test_pacer_works_across_event_loops():
 
     asyncio.run(contend())
     asyncio.run(contend())  # no RuntimeError
+
+
+def test_paused_for_reports_the_remaining_pause():
+    clock = FakeClock()
+    p = HostPacer(clock=clock.monotonic)
+    assert p.paused_for("h") == 0.0
+    p.pause("h", 10.0)
+    clock.advance(4)
+    assert p.paused_for("h") == pytest.approx(6.0)
+    clock.advance(20)
+    assert p.paused_for("h") == 0.0

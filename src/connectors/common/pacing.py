@@ -44,6 +44,12 @@ class HostPacer:
                 wait = ready_at - now
             await sleep(wait)
 
+    def paused_for(self, host: str) -> float:
+        """Seconds of pause left on `host`, 0.0 if none."""
+        with self._lock:
+            now = self._clock()
+            return max(self._paused_until.get(host, now) - now, 0.0)
+
     def pause(self, host: str, seconds: float) -> None:
         """Hold all calls to `host`, at most `MAX_PAUSE`; never shortens a pause."""
         with self._lock:

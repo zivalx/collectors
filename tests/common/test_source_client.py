@@ -4,6 +4,7 @@ import asyncio
 import logging
 import traceback
 from datetime import timedelta
+from email.utils import format_datetime
 
 import httpx
 import pytest
@@ -192,6 +193,51 @@ async def test_long_retry_after_on_503_raises_at_once():
     assert sleep.calls == [] and len(seen) == 1
 
 
+async def test_http_date_retry_after_raises_at_once_and_sets_cooldown():
+    later = format_datetime(FakeClock().now() + timedelta(hours=1), usegmt=True)
+    c, clock, sleep, seen = make(
+        replies(reply(429, headers={"Retry-After": later})), threshold=1
+    )
+    with pytest.raises(RateLimited):
+        await c.get("https://h/x")
+    assert sleep.calls == [] and len(seen) == 1
+    until = (await c._breaker.status()).cooldown_until
+    assert until >= clock.now() + timedelta(seconds=3600)
+
+
+async def test_next_call_to_a_long_paused_host_raises_at_once():
+    c, clock, sleep, seen = make(
+        replies(reply(429, headers={"Retry-After": "3600"}), reply(200))
+    )
+    with pytest.raises(RateLimited):
+        await c.get("https://h/x")
+    clock.advance(10)
+    with pytest.raises(RateLimited, match="host paused") as ei:
+        await c.get("https://h/x")
+    assert ei.value.retry_after == pytest.approx(MAX_PAUSE - 10)
+    assert sleep.calls == [] and len(seen) == 1
+    assert await failures(c) == 2
+    # Another host is not held, and this one is free once the pause ends.
+    await c.get("https://other/x")
+    clock.advance(MAX_PAUSE)
+    await c.get("https://h/x")
+    assert sleep.calls == [] and len(seen) == 3
+
+
+async def test_short_pause_is_waited_out():
+    c, _, sleep, seen = make(replies(reply(200)))
+    c._pacer.pause("h", 7)
+    await c.get("https://h/x")
+    assert sleep.calls == [pytest.approx(7.0)] and len(seen) == 1
+
+
+@pytest.mark.parametrize("retry_after", [10.0, 120.0, 3600.0])
+def test_delay_is_never_shorter_than_retry_after(retry_after):
+    policy = RetryPolicy()
+    assert policy.delay(1, retry_after, 0.0) >= retry_after
+    assert policy.delay(1, retry_after, 0.999) >= retry_after
+
+
 async def test_530_is_source_down_and_retried_then_raises():
     c, _, _, seen = make(replies(reply(530)))
     with pytest.raises(SourceDown) as ei:
@@ -294,6 +340,7 @@ async def test_formatted_traceback_has_no_secret(secret):
     text = "".join(traceback.format_exception(ei.type, ei.value, ei.tb))
     assert "Y123" not in str(ei.value)
     assert "ConnectError" not in text
+    assert "Y123" not in "".join(traceback.format_exception(ei.value))
     assert "Y123" not in (await c._breaker.status()).last_error
 
 
@@ -334,6 +381,16 @@ async def test_httpx_logs_outside_a_source_client_are_untouched(caplog):
 async def test_get_json_returns_data():
     c, _, _, _ = make(replies(reply(200, json={"a": 1})))
     assert await c.get_json("https://h/x") == {"a": 1}
+
+
+async def test_get_json_passed_status_is_none_and_not_decoded():
+    checked = []
+    c, _, _, _ = make(replies(reply(304)))
+    data = await c.get_json(
+        "https://h/x", pass_statuses={304}, validate_json=checked.append
+    )
+    assert data is None and checked == []
+    assert await failures(c) == 0
 
 
 async def test_get_json_bad_json_is_bad_data():
