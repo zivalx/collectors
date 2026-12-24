@@ -23,7 +23,9 @@ from .redact import redact
 # Bot walls that answer with a success status. Lower case.
 CHALLENGE_MARKERS: tuple[str, ...] = (
     "cf-chl-",
-    "challenge-platform",
+    # Not "challenge-platform" alone: Cloudflare injects that into normal pages.
+    "/cdn-cgi/challenge-platform/h/",
+    "_cf_chl_opt",
     "<title>just a moment...</title>",
     "attention required! | cloudflare",
     "errors.edgesuite.net",
@@ -151,6 +153,9 @@ def error_for_exception(
         return exc
     if isinstance(exc, httpx.TooManyRedirects):
         return Blocked("redirect loop", source=source)
+    # A corrupt body; httpx does not count this as a transport error.
+    if isinstance(exc, httpx.DecodingError):
+        return BadData(redact(exc, secrets) or type(exc).__name__, source=source)
     # asyncio.TimeoutError is not an OSError before Python 3.11.
     if isinstance(exc, (httpx.TimeoutException, asyncio.TimeoutError)):
         return SourceDown("timeout", source=source)

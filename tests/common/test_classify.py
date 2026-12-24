@@ -72,6 +72,20 @@ def test_challenge_marker_outside_html_is_ignored():
     assert error_for_response(r, source="x") is None
 
 
+def test_cloudflare_js_detection_script_is_not_a_challenge():
+    page = '<html><script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script>ok</html>'
+    assert error_for_response(_resp(200, text=page, ctype="text/html"), source="x") is None
+
+
+@pytest.mark.parametrize("page", [
+    '<script src="/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1"></script>',
+    "<script>window._cf_chl_opt={cvId: '3'};</script>",
+])
+def test_challenge_only_markers_are_blocked(page):
+    r = _resp(200, text=page, ctype="text/html")
+    assert isinstance(error_for_response(r, source="x"), Blocked)
+
+
 def test_html_when_json_expected_is_bad_data():
     r = _resp(200, text="<html>hi</html>", ctype="text/html")
     assert isinstance(error_for_response(r, source="x", expect_json=True), BadData)
@@ -152,6 +166,12 @@ def test_exception_message_is_redacted():
     exc = httpx.ConnectError("failed for https://h/KEY123/x?apiKey=OTHER")
     e = error_for_exception(exc, source="x", secrets=["KEY123"])
     assert "KEY123" not in str(e) and "OTHER" not in str(e)
+
+
+def test_corrupt_body_is_bad_data():
+    exc = httpx.DecodingError("bad gzip from https://h/x?apiKey=KEY123")
+    e = error_for_exception(exc, source="x")
+    assert isinstance(e, BadData) and e.source == "x" and "KEY123" not in str(e)
 
 
 def test_source_error_is_returned_unchanged():

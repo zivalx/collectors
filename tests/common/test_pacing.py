@@ -84,6 +84,10 @@ def test_pause_never_shortens():
 
 def test_pacer_works_across_event_loops():
     p = HostPacer()
-    p.set_rate("h", 1000.0)
-    asyncio.run(p.acquire("h", asyncio.sleep))
-    asyncio.run(p.acquire("h", asyncio.sleep))  # no RuntimeError
+    p.set_rate("h", 200.0)
+
+    async def contend():  # waiters overlap, which would bind an asyncio lock to the loop
+        await asyncio.gather(*(p.acquire("h", asyncio.sleep) for _ in range(5)))
+
+    asyncio.run(contend())
+    asyncio.run(contend())  # no RuntimeError
