@@ -68,17 +68,15 @@ class YahooClientConfig(BaseClientConfig):
     max_concurrency: int = Field(default=4, ge=1, description="Quotes fetched at once")
 
 
-def _build_http(
-    config: YahooClientConfig, transport: httpx.AsyncBaseTransport | None = None
-) -> SourceClient:
-    return SourceClient(
-        SOURCE,
-        headers={"User-Agent": config.user_agent},
-        timeout=config.timeout,
-        per_second=config.requests_per_second,
-        retry=RetryPolicy(max_attempts=3, base_delay=1.0),
-        transport=transport,
-    )
+def _build_http(config: YahooClientConfig, **overrides: Any) -> SourceClient:
+    """The connector's SourceClient. `overrides` are for test doubles."""
+    settings: dict[str, Any] = {
+        "headers": {"User-Agent": config.user_agent},
+        "timeout": config.timeout,
+        "per_second": config.requests_per_second,
+        "retry": RetryPolicy(max_attempts=3, base_delay=1.0),
+    }
+    return SourceClient(SOURCE, **{**settings, **overrides})
 
 
 @dataclass(frozen=True)
@@ -218,12 +216,6 @@ def _fx_rate(parsed: _Parsed) -> float:
     return rate
 
 
-def _fx_history(parsed: _Parsed) -> list[FxPoint]:
-    points = [FxPoint(date=b.date, rate=b.close) for b in parsed.chart.bars if b.close > 0]
-    expect(points, min_count=1, source=SOURCE, what="FX points")
-    return points
-
-
 def _search_hits(data: Any) -> list[SearchHit]:
     quotes = data["quotes"]
     if not isinstance(quotes, list):
@@ -295,17 +287,15 @@ class YahooClient:
         interval: str = "1d",
     ) -> Chart:
         """Bars and metadata, for the days from `start` to `end`, or for `range_`."""
-        return await self._chart(
-            symbol,
-            lambda parsed: parsed.chart,
-            start=start,
-            end=end,
-            range_=range_,
-            interval=interval,
+        parsed = await self._chart(
+            symbol, start=start, end=end, range_=range_, interval=interval
         )
+        return parsed.chart
 
     async def get_quote(self, symbol: str) -> Quote:
-        return await self._chart(symbol, _quote, range_="1d")
+        # A symbol without a price is not Yahoo failing, so it is judged outside
+        # the guarded call and never counts on the breaker.
+        return _quote(await self._chart(symbol, range_="1d"))
 
     async def get_quotes(self, symbols: Sequence[str]) -> QuoteBatch:
         """A quote or a failure for each symbol."""
@@ -330,13 +320,18 @@ class YahooClient:
         currency = currency.upper()
         if currency == "USD":
             return 1.0
-        return await self._chart(f"{currency}=X", _fx_rate, range_="1d")
+        return _fx_rate(await self._chart(f"{currency}=X", range_="1d"))
 
     async def get_fx_history(self, currency: str, start: date, end: date) -> list[FxPoint]:
-        """Daily closes of units of `currency` per 1 USD."""
-        return await self._chart(
-            f"{currency.upper()}=X", _fx_history, start=start, end=end
-        )
+        """Daily closes of units of `currency` per 1 USD, `start` to `end` inclusive."""
+        parsed = await self._chart(f"{currency.upper()}=X", start=start, end=end)
+        points = [
+            FxPoint(date=bar.date, rate=bar.close)
+            for bar in parsed.chart.bars
+            if start <= bar.date <= end and bar.close > 0
+        ]
+        expect(points, min_count=1, source=SOURCE, what="FX points")
+        return points
 
     async def search(self, query: str, limit: int = 10) -> list[SearchHit]:
         """Every hit Yahoo has, of any quote type."""
@@ -351,14 +346,13 @@ class YahooClient:
     async def _chart(
         self,
         symbol: str,
-        extract: Callable[[_Parsed], T],
         *,
         start: date | None = None,
         end: date | None = None,
         range_: str | None = None,
         interval: str = "1d",
-    ) -> T:
-        """Fetch a chart and `extract` from it, both inside the guarded call."""
+    ) -> _Parsed:
+        """Fetch a chart, checking its shape inside the guarded call."""
         if (start is None) == (range_ is None):
             raise InvalidConfigError("give exactly one of start and range_")
         if range_ is not None and end is not None:
@@ -371,7 +365,7 @@ class YahooClient:
             params["period2"] = int(time.time()) if end is None else _epoch(end) + 86400
             params["events"] = "div,splits"
 
-        extracted: list[T] = []
+        parsed: list[_Parsed] = []
 
         def validate(response: httpx.Response) -> None:
             try:
@@ -392,7 +386,7 @@ class YahooClient:
             if chart.get("error") or not chart.get("result"):
                 raise NotFound(f"{SOURCE}: symbol not found", source=SOURCE)
             try:
-                extracted[:] = [extract(_parse_chart(symbol, chart["result"][0]))]
+                parsed[:] = [_parse_chart(symbol, chart["result"][0])]
             except _SHAPE_ERRORS:
                 raise _bad_payload("chart") from None
 
@@ -402,7 +396,7 @@ class YahooClient:
             pass_statuses=_CHART_ERROR_STATUSES,
             validate=validate,
         )
-        return extracted[0]
+        return parsed[0]
 
     async def _json(
         self,

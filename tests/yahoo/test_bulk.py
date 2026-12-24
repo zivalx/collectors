@@ -6,7 +6,14 @@ from datetime import date
 
 import pytest
 
-from connectors.common.exceptions import InvalidConfigError, RateLimited, SourceDown
+from connectors.common import guard
+from connectors.common.breaker import BreakerPolicy
+from connectors.common.exceptions import (
+    InvalidConfigError,
+    RateLimited,
+    SourceCoolingDown,
+    SourceDown,
+)
 from connectors.yahoo import bulk
 
 SYMBOLS = [f"S{i}" for i in range(250)]
@@ -55,6 +62,16 @@ async def test_rate_limit_stops_run(calls):
     calls.fail = {1: YFRateLimitError("Too Many Requests")}
     with pytest.raises(RateLimited):
         await bulk.download_closes(SYMBOLS)
+    assert len(calls) == 1
+
+
+async def test_cooling_down_stops_run(calls):
+    guard.configure(policy=BreakerPolicy(failure_threshold=1))
+    calls.fail = {1: ConnectionError("reset")}  # opens the breaker
+
+    with pytest.raises(SourceCoolingDown):
+        await bulk.download_closes(SYMBOLS)
+
     assert len(calls) == 1
 
 

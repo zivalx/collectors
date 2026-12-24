@@ -17,7 +17,7 @@ from connectors.common.exceptions import (
     SourceDown,
 )
 from connectors.common.pacing import HostPacer
-from connectors.common.source_client import RetryPolicy, SourceClient
+from connectors.common.source_client import RetryPolicy
 from connectors.common.status import InMemoryStatusStore
 from connectors.yahoo.client import YahooClient, YahooClientConfig, _build_http
 from connectors.yahoo.units import (
@@ -41,15 +41,15 @@ def make(handler):
         return handler(request)
 
     breaker = CircuitBreaker("yahoo", store=InMemoryStatusStore(), now=clock.now)
-    http = SourceClient(
-        "yahoo",
+    # Only the test doubles: retries, pacing rate and headers are the connector's own.
+    http = _build_http(
+        YahooClientConfig(),
         transport=mock_transport(recording),
         sleep=RecordingSleep(clock),
         rng=lambda: 0.0,
         clock_epoch=clock.epoch,
         pacer=HostPacer(clock=clock.monotonic),
         breaker=breaker,
-        retry=RetryPolicy(max_attempts=3, base_delay=1.0),
     )
     return YahooClient(http=http), seen, breaker
 
@@ -167,6 +167,20 @@ async def test_server_errors_are_retried():
     assert len(seen) == 3
 
 
+async def test_retries_follow_the_connectors_policy():
+    responses = iter([503, 503, 200])
+    y, seen, _ = make(
+        lambda request: httpx.Response(next(responses), json=chart("chart_us"))
+    )
+
+    assert (await y.get_quote("AAPL")).price == 103.5
+
+    assert len(seen) == 3
+    assert y._http._retry == RetryPolicy(max_attempts=3, base_delay=1.0)
+    # base_delay 1.0, doubled, each at the bottom of its 20% jitter (rng gives 0).
+    assert y._http._sleep.calls == pytest.approx([0.8, 1.6])
+
+
 async def test_forbidden_is_blocked():
     y, _, _ = make(serve({}, 403))
     with pytest.raises(Blocked):
@@ -254,7 +268,33 @@ async def test_quote_without_price_is_bad_data_never_zero(body):
     y, _, breaker = make(serve(body))
     with pytest.raises(BadData):
         await y.get_quote("X")
-    assert (await breaker.status()).consecutive_failures == 1
+    assert (await breaker.status()).consecutive_failures == 0
+
+
+async def test_price_less_symbols_do_not_cool_yahoo_down():
+    no_price = with_meta("chart_us", regularMarketPrice=0)
+    routes = {f"N{i}": (200, no_price) for i in range(7)}
+    y, _, breaker = make(by_symbol({**routes, "AAPL": (200, chart("chart_us"))}))
+
+    for symbol in routes:
+        with pytest.raises(BadData):
+            await y.get_quote(symbol)
+
+    assert (await y.get_quote("AAPL")).price == 103.5
+    status = await breaker.status()
+    assert (status.consecutive_failures, status.cooldown_until) == (0, None)
+    assert status.last_failure_class is None
+
+
+async def test_quote_from_a_chart_with_only_metadata():
+    y, _, _ = make(serve(chart("chart_meta_only")))
+
+    q = await y.get_quote("AAPL")
+
+    assert (q.price, q.currency) == (77.25, "USD")
+    assert (q.previous_close, q.change, q.change_percent) == (None, None, None)
+    assert q.market_time == datetime.fromtimestamp(1772557200, timezone.utc)
+    assert (await y.get_chart("AAPL", range_="1d")).bars == []
 
 
 async def test_get_quotes_reports_failures_and_never_zero():
@@ -356,9 +396,22 @@ async def test_fx_rate_and_history():
 @pytest.mark.parametrize("price", [..., None, 0])
 async def test_fx_rate_without_price_is_bad_data(price):
     # A last close is there, but only regularMarketPrice counts for a live rate.
-    y, _, _ = make(serve(with_meta("chart_us", regularMarketPrice=price)))
+    y, _, breaker = make(serve(with_meta("chart_us", regularMarketPrice=price)))
     with pytest.raises(BadData):
         await y.get_fx_rate("ILS")
+    assert (await breaker.status()).consecutive_failures == 0
+
+
+async def test_fx_history_keeps_only_the_days_asked_for():
+    # Bars on 3, 4 and 5 March; Yahoo is asked from a day early.
+    body = with_meta("chart_split_div", currency="ILS")
+    y, _, _ = make(serve(body))
+
+    points = await y.get_fx_history("ILS", date(2026, 3, 4), date(2026, 3, 4))
+    assert [p.date for p in points] == [date(2026, 3, 4)]
+
+    with pytest.raises(Incomplete):
+        await y.get_fx_history("ILS", date(2026, 3, 6), date(2026, 3, 9))
 
 
 async def test_empty_fx_history_is_incomplete():

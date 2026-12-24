@@ -8,6 +8,7 @@ from datetime import date
 from connectors.common.exceptions import (
     InvalidConfigError,
     RateLimited,
+    SourceCoolingDown,
     SourceDown,
     SourceError,
 )
@@ -69,7 +70,8 @@ async def download_closes(
 ) -> BulkCloses:
     """Closes for each symbol, fetched `chunk_size` symbols at a time.
 
-    A rate limit stops the run. Any other failure costs only its own chunk.
+    A rate limit or a cooling-down source stops the run. Any other failure costs
+    only its own chunk.
     """
     if chunk_size < 1:
         raise InvalidConfigError("chunk_size must be at least 1")
@@ -85,7 +87,7 @@ async def download_closes(
                     classify=_classify,
                 )
             )
-        except (RateLimited, InvalidConfigError):
+        except (RateLimited, SourceCoolingDown, InvalidConfigError):
             raise
         except Exception as exc:
             logger.warning(
