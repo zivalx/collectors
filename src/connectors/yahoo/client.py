@@ -3,10 +3,10 @@
 import asyncio
 import math
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
-from typing import Any, TypeVar
+from typing import Any
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -55,8 +55,6 @@ _SHAPE_ERRORS = (
     TypeError,
     ValueError,
 )
-
-T = TypeVar("T")
 
 
 class YahooClientConfig(BaseClientConfig):
@@ -336,12 +334,12 @@ class YahooClient:
     async def search(self, query: str, limit: int = 10) -> list[SearchHit]:
         """Every hit Yahoo has, of any quote type."""
         params = {"q": query, "quotesCount": limit, "newsCount": 0, "listsCount": 0}
-        return await self._json(SEARCH_URL, params, _search_hits, "search")
+        return await self._http.get_parsed(SEARCH_URL, _search_hits, params=params)
 
     async def screener(self, scr_id: str, count: int = 100) -> list[ScreenerQuote]:
         """The symbols of one of Yahoo's predefined screeners."""
         params = {"formatted": "false", "scrIds": scr_id, "count": count}
-        return await self._json(SCREENER_URL, params, _screener_quotes, "screener")
+        return await self._http.get_parsed(SCREENER_URL, _screener_quotes, params=params)
 
     async def _chart(
         self,
@@ -396,22 +394,4 @@ class YahooClient:
             pass_statuses=_CHART_ERROR_STATUSES,
             validate=validate,
         )
-        return parsed[0]
-
-    async def _json(
-        self,
-        url: str,
-        params: dict[str, Any],
-        parse: Callable[[Any], T],
-        what: str,
-    ) -> T:
-        parsed: list[T] = []
-
-        def validate(data: Any) -> None:
-            try:
-                parsed[:] = [parse(data)]
-            except _SHAPE_ERRORS:
-                raise _bad_payload(what) from None
-
-        await self._http.get_json(url, params=params, validate_json=validate)
         return parsed[0]

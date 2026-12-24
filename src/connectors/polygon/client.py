@@ -5,25 +5,17 @@ from datetime import datetime, timezone
 from typing import Any, Literal, TypeVar
 from urllib.parse import quote
 
+import httpx
 from pydantic import Field
 
 from connectors.common.config import BaseClientConfig
-from connectors.common.exceptions import BadData, InvalidConfigError, NotFound
+from connectors.common.exceptions import AuthFailed, InvalidConfigError, NotFound
 from connectors.common.source_client import SourceClient
 from connectors.polygon.models import DailyAgg, DayBar, TickerSnapshot
 
 SOURCE = "polygon"
 BASE_URL = "https://api.polygon.io"
 SNAPSHOT_URL = BASE_URL + "/v2/snapshot/locale/us/markets/stocks"
-_SHAPE_ERRORS = (
-    AttributeError,
-    IndexError,
-    KeyError,
-    OSError,
-    OverflowError,
-    TypeError,
-    ValueError,
-)
 
 T = TypeVar("T")
 
@@ -103,7 +95,7 @@ class PolygonClient:
             )
 
         url = f"{BASE_URL}/v2/aggs/ticker/{quote(symbol, safe=':')}/prev"
-        agg = await self._get(url, self._params(), parse)
+        agg = await self._http.get_parsed(url, parse, params=self._params())
         if agg is None:
             raise _not_found()
         return agg
@@ -115,10 +107,7 @@ class PolygonClient:
             return _snapshot(data["ticker"])
 
         url = f"{SNAPSHOT_URL}/tickers/{quote(symbol, safe=':')}"
-        snapshot = await self._get(url, self._params(), parse)
-        if snapshot is None:
-            raise _not_found()
-        return snapshot
+        return await self._get_on_plan(url, parse, "snapshot")
 
     async def get_movers(self, direction: Literal["gainers", "losers"]) -> list[TickerSnapshot]:
         if direction not in ("gainers", "losers"):
@@ -129,23 +118,28 @@ class PolygonClient:
                 return None
             return [_snapshot(t) for t in data.get("tickers") or [] if t.get("ticker")]
 
-        movers = await self._get(f"{SNAPSHOT_URL}/{direction}", self._params(), parse)
-        if movers is None:
+        return await self._get_on_plan(f"{SNAPSHOT_URL}/{direction}", parse, "movers")
+
+    async def _get_on_plan(self, url: str, parse: Callable[[Any], T | None], endpoint: str) -> T:
+        """GET an endpoint that not every plan includes.
+
+        Its 403 is judged outside the guarded call, so it never cools the source down.
+        """
+        refused: list[bool] = []
+
+        def note(response: httpx.Response) -> None:
+            refused[:] = [response.status_code == 403]
+
+        found = await self._http.get_parsed(
+            url, parse, params=self._params(), pass_statuses={403}, validate=note
+        )
+        if refused[0]:
+            raise AuthFailed(
+                f"{SOURCE}: plan does not include {endpoint}", source=SOURCE, status=403
+            )
+        if found is None:
             raise _not_found()
-        return movers
+        return found
 
     def _params(self) -> dict[str, Any]:
         return {"apiKey": self.config.api_key}
-
-    async def _get(self, url: str, params: dict[str, Any] | None, parse: Callable[[Any], T]) -> T:
-        """GET `url`, parsing inside the guarded call so the breaker sees failures."""
-        parsed: list[T] = []
-
-        def validate(data: Any) -> None:
-            try:
-                parsed[:] = [parse(data)]
-            except _SHAPE_ERRORS:
-                raise BadData(f"{SOURCE}: unexpected payload", source=SOURCE) from None
-
-        await self._http.get_json(url, params=params, validate_json=validate)
-        return parsed[0]

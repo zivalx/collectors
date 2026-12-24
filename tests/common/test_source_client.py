@@ -494,3 +494,44 @@ def test_exports(package):
 def test_retry_policy_needs_an_attempt():
     with pytest.raises(ValueError):
         RetryPolicy(max_attempts=0)
+
+
+async def test_get_parsed_returns_what_parse_makes():
+    client, _, _, seen = make(replies(reply(200, json={"a": 2})))
+    assert await client.get_parsed("https://h/x", lambda data: data["a"] * 2, params={"q": "x"}) == 4
+    assert seen[0].url.params["q"] == "x"
+
+
+@pytest.mark.parametrize(
+    "error", [AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError]
+)
+async def test_get_parsed_shape_error_is_bad_data_and_counted(error):
+    def parse(data):
+        raise error("secret-in-shape-error")
+
+    client, _, _, seen = make(replies(reply(200, json={})), threshold=1)
+    with pytest.raises(BadData) as caught:
+        await client.get_parsed("https://h/x", parse)
+    assert str(caught.value) == "t: unexpected payload"
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__
+    assert len(seen) == 1
+    with pytest.raises(SourceCoolingDown):
+        await client.get_parsed("https://h/x", parse)
+
+
+async def test_get_parsed_retries_a_retryable_source_error():
+    def parse(data):
+        if data["limited"]:
+            raise RateLimited("t: slow down", source="t", retry_after=5)
+        return "ok"
+
+    client, _, sleep, seen = make(
+        replies(reply(200, json={"limited": True}), reply(200, json={"limited": False}))
+    )
+    assert await client.get_parsed("https://h/x", parse) == "ok"
+    assert len(seen) == 2 and sleep.calls == [5]
+
+
+async def test_get_parsed_passed_status_is_none_and_not_parsed():
+    client, _, _, _ = make(replies(reply(403, text="no")))
+    assert await client.get_parsed("https://h/x", lambda data: 1 / 0, pass_statuses={403}) is None

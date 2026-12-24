@@ -10,12 +10,11 @@ from pydantic import Field
 
 from connectors.alphavantage.models import AVMover, AVMovers, AVQuote
 from connectors.common.config import BaseClientConfig
-from connectors.common.exceptions import BadData, NotFound, RateLimited
+from connectors.common.exceptions import AuthFailed, NotFound, RateLimited
 from connectors.common.source_client import SourceClient
 
 SOURCE = "alphavantage"
 QUERY_URL = "https://www.alphavantage.co/query"
-_SHAPE_ERRORS = (AttributeError, KeyError, TypeError, ValueError)
 
 T = TypeVar("T")
 
@@ -101,27 +100,19 @@ class AlphaVantageClient:
     async def _query(self, params: dict[str, Any], parse: Callable[[Any], T | None]) -> T:
         def checked(data: Any) -> T | None:
             # The note can quote the key back, so its text is not repeated.
-            if data.get("Note") or data.get("Information"):
-                raise RateLimited(f"{SOURCE}: rate limited", source=SOURCE)
-            if data.get("Error Message"):
+            # "Information" is the daily quota: retrying would only spend more of it.
+            for field, wait in (("Information", 3600), ("Note", 60)):
+                if data.get(field):
+                    raise RateLimited(f"{SOURCE}: rate limited", source=SOURCE, retry_after=wait)
+            message = data.get("Error Message")
+            if message:
+                if "apikey" in str(message).lower():
+                    raise AuthFailed(f"{SOURCE}: API key refused", source=SOURCE)
                 return None
             return parse(data)
 
         params = {**params, "apikey": self.config.api_key}
-        found = await self._get(QUERY_URL, params, checked)
+        found = await self._http.get_parsed(QUERY_URL, checked, params=params)
         if found is None:
             raise NotFound(f"{SOURCE}: no data", source=SOURCE)
         return found
-
-    async def _get(self, url: str, params: dict[str, Any] | None, parse: Callable[[Any], T]) -> T:
-        """GET `url`, parsing inside the guarded call so the breaker sees failures."""
-        parsed: list[T] = []
-
-        def validate(data: Any) -> None:
-            try:
-                parsed[:] = [parse(data)]
-            except _SHAPE_ERRORS:
-                raise BadData(f"{SOURCE}: unexpected payload", source=SOURCE) from None
-
-        await self._http.get_json(url, params=params, validate_json=validate)
-        return parsed[0]

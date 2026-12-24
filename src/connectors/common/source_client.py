@@ -23,6 +23,9 @@ logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
+# What a parser raises on a payload of the wrong shape; pydantic errors are ValueErrors.
+_SHAPE_ERRORS = (AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError)
+
 # The secrets of the request this task is sending; None outside a SourceClient.
 _sending: ContextVar[tuple[str, ...] | None] = ContextVar("_sending", default=None)
 
@@ -205,6 +208,25 @@ class SourceClient:
             return data
 
         return await self._call("GET", url, check, **kw)
+
+    async def get_parsed(self, url: str, parse: Callable[[Any], T], **kw: Any) -> T:
+        """GET JSON and `parse` it inside the attempt, returning what `parse` made.
+
+        A `SourceError` from `parse` counts as `validate_json`'s would; what a
+        payload of the wrong shape makes it raise is `BadData`. A status in
+        `pass_statuses` gives None, without parsing. Other arguments are
+        `get_json`'s.
+        """
+        parsed: list[T] = []
+
+        def validate_json(data: Any) -> None:
+            try:
+                parsed[:] = [parse(data)]
+            except _SHAPE_ERRORS:
+                raise BadData(f"{self.source}: unexpected payload", source=self.source) from None
+
+        await self.get_json(url, validate_json=validate_json, **kw)
+        return parsed[0] if parsed else None
 
     async def _call(
         self,

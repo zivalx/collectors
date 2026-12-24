@@ -6,7 +6,13 @@ import pytest
 
 from connectors.common.exceptions import BadData, NotFound, SourceDown
 from connectors.finnhub.client import FinnhubClient, FinnhubClientConfig, _build_http
-from tests.market.common import fixture, make, serve
+from tests.market.common import (
+    assert_key_hidden,
+    fixture,
+    make,
+    serve,
+    unreachable,
+)
 
 CONFIG = FinnhubClientConfig(api_key="KEY123")
 
@@ -55,3 +61,10 @@ async def test_finnhub_key_never_in_error():
 def test_finnhub_config():
     assert CONFIG.requests_per_second == 1.0
     assert "KEY123" not in repr(CONFIG)
+
+
+async def test_finnhub_key_hidden_in_transport_error():
+    fh, _, _ = client(unreachable)
+    with pytest.raises(SourceDown) as ei:
+        await fh.get_quote("AAPL")
+    assert_key_hidden(ei.value)

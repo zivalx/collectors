@@ -1,28 +1,17 @@
 """Finnhub stock quotes."""
 
-from collections.abc import Callable
 from datetime import datetime, timezone
-from typing import Any, TypeVar
+from typing import Any
 
 from pydantic import Field
 
 from connectors.common.config import BaseClientConfig
-from connectors.common.exceptions import BadData, NotFound
+from connectors.common.exceptions import NotFound
 from connectors.common.source_client import SourceClient
 from connectors.finnhub.models import FinnhubQuote
 
 SOURCE = "finnhub"
 QUOTE_URL = "https://finnhub.io/api/v1/quote"
-_SHAPE_ERRORS = (
-    AttributeError,
-    KeyError,
-    OSError,
-    OverflowError,
-    TypeError,
-    ValueError,
-)
-
-T = TypeVar("T")
 
 
 class FinnhubClientConfig(BaseClientConfig):
@@ -78,20 +67,7 @@ class FinnhubClient:
             )
 
         params = {"symbol": symbol, "token": self.config.api_key}
-        found = await self._get(QUOTE_URL, params, parse)
+        found = await self._http.get_parsed(QUOTE_URL, parse, params=params)
         if found is None:
             raise NotFound(f"{SOURCE}: no quote", source=SOURCE)
         return found
-
-    async def _get(self, url: str, params: dict[str, Any] | None, parse: Callable[[Any], T]) -> T:
-        """GET `url`, parsing inside the guarded call so the breaker sees failures."""
-        parsed: list[T] = []
-
-        def validate(data: Any) -> None:
-            try:
-                parsed[:] = [parse(data)]
-            except _SHAPE_ERRORS:
-                raise BadData(f"{SOURCE}: unexpected payload", source=SOURCE) from None
-
-        await self._http.get_json(url, params=params, validate_json=validate)
-        return parsed[0]

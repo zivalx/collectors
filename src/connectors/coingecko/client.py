@@ -1,13 +1,13 @@
 """CoinGecko simple prices, which need no API key."""
 
-from collections.abc import Callable, Sequence
-from typing import Any, TypeVar
+from collections.abc import Sequence
+from typing import Any
 
 from pydantic import Field
 
 from connectors.coingecko.models import CoinPrice
 from connectors.common.config import BaseClientConfig
-from connectors.common.exceptions import BadData, NotFound
+from connectors.common.exceptions import BadData, NotFound, RateLimited
 from connectors.common.source_client import SourceClient
 
 SOURCE = "coingecko"
@@ -29,9 +29,6 @@ COIN_IDS: dict[str, str] = {
     "UNI": "uniswap",
     "ATOM": "cosmos",
 }
-_SHAPE_ERRORS = (AttributeError, KeyError, TypeError, ValueError)
-
-T = TypeVar("T")
 
 
 def coin_id(symbol: str) -> str:
@@ -94,6 +91,11 @@ class CoinGeckoClient:
         }
 
         def parse(data: Any) -> dict[str, CoinPrice]:
+            # A refusal can come in a 200. "status" is also a coin id, without a code.
+            status = data.get("status")
+            if isinstance(status, dict) and "error_code" in status:
+                error = RateLimited if status["error_code"] == 429 else BadData
+                raise error(f"{SOURCE}: request refused", source=SOURCE)
             return {
                 name: CoinPrice(
                     coin_id=name,
@@ -105,23 +107,10 @@ class CoinGeckoClient:
                 if entry.get(currency) is not None
             }
 
-        return await self._get(PRICE_URL, params, parse)
+        return await self._http.get_parsed(PRICE_URL, parse, params=params)
 
     async def get_price(self, coin_id: str) -> CoinPrice:
         price = (await self.get_prices([coin_id])).get(coin_id)
         if price is None:
             raise NotFound(f"{SOURCE}: no price for coin", source=SOURCE)
         return price
-
-    async def _get(self, url: str, params: dict[str, Any] | None, parse: Callable[[Any], T]) -> T:
-        """GET `url`, parsing inside the guarded call so the breaker sees failures."""
-        parsed: list[T] = []
-
-        def validate(data: Any) -> None:
-            try:
-                parsed[:] = [parse(data)]
-            except _SHAPE_ERRORS:
-                raise BadData(f"{SOURCE}: unexpected payload", source=SOURCE) from None
-
-        await self._http.get_json(url, params=params, validate_json=validate)
-        return parsed[0]

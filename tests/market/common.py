@@ -1,5 +1,7 @@
 """Builds a market client on test doubles, keeping the connector's own HTTP settings."""
 
+import traceback
+
 import httpx
 
 from connectors.common.breaker import CircuitBreaker
@@ -37,3 +39,16 @@ def serve(body, status=200):
 
 def fixture(rel):
     return serve(fixture_json(rel))
+
+
+def unreachable(request):
+    """A transport failure that quotes the keyed URL, and the bare key too.
+
+    The URL's query is masked by pattern; the bare key only if it is a secret.
+    """
+    raise httpx.ConnectError(f"cannot reach {request.url} (key KEY123)", request=request)
+
+
+def assert_key_hidden(error):
+    assert "KEY123" not in str(error)
+    assert "KEY123" not in "".join(traceback.format_exception(error))

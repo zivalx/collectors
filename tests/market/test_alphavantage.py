@@ -8,14 +8,20 @@ from connectors.alphavantage.client import (
     _build_http,
 )
 from connectors.common.exceptions import (
+    AuthFailed,
     BadData,
     NotFound,
     RateLimited,
+    SourceCoolingDown,
     SourceDown,
-    SourceError,
 )
-from connectors.common.source_client import RetryPolicy
-from tests.market.common import fixture, make, serve
+from tests.market.common import (
+    assert_key_hidden,
+    fixture,
+    make,
+    serve,
+    unreachable,
+)
 
 CONFIG = AlphaVantageClientConfig(api_key="KEY123")
 
@@ -24,30 +30,44 @@ def client(handler, **overrides):
     return make(AlphaVantageClient, _build_http, CONFIG, "alphavantage", handler, **overrides)
 
 
-@pytest.mark.parametrize("field", ["Note", "Information", None])
-async def test_alphavantage_note_is_rate_limited(field):
-    handler = (
-        serve({field: "rate limit for KEY123"})
-        if field
-        else fixture("alphavantage/note_rate_limit.json")
-    )
-    av, _, _ = client(handler, retry=RetryPolicy(max_attempts=1))
+async def test_alphavantage_information_is_rate_limited_without_retry():
+    av, seen, breaker = client(fixture("alphavantage/note_rate_limit.json"))
     with pytest.raises(RateLimited) as ei:
         await av.get_quote("IBM")
+    assert ei.value.retry_after == 3600
+    assert len(seen) == 1 and av._http._sleep.calls == []
+    assert (await breaker.status()).last_failure_class == "RateLimited"
+
+
+async def test_alphavantage_note_waits_a_minute():
+    av, seen, _ = client(serve({"Note": "slow down, KEY123"}))
+    with pytest.raises(RateLimited) as ei:
+        await av.get_quote("IBM")
+    assert ei.value.retry_after == 60
+    assert len(seen) == 3 and av._http._sleep.calls[0] == 60
     assert "KEY123" not in str(ei.value)
 
 
 async def test_alphavantage_note_reaches_the_breaker():
-    av, seen, _ = client(
-        fixture("alphavantage/note_rate_limit.json"), retry=RetryPolicy(max_attempts=1)
-    )
-    with pytest.raises(RateLimited):
-        await av.get_top_movers()
-    sent = len(seen)
-    for _ in range(9):
-        with pytest.raises(SourceError):
+    av, seen, _ = client(fixture("alphavantage/note_rate_limit.json"))
+    for _ in range(5):
+        with pytest.raises(RateLimited):
             await av.get_top_movers()
-    assert len(seen) < sent + 9  # the source cooled down
+    with pytest.raises(SourceCoolingDown):
+        await av.get_top_movers()
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["the parameter apikey is invalid or missing.", "Invalid APIKEY KEY123"],
+)
+async def test_alphavantage_bad_key_is_auth_failed(message):
+    av, _, breaker = client(serve({"Error Message": message}))
+    with pytest.raises(AuthFailed) as ei:
+        await av.get_quote("IBM")
+    assert "KEY123" not in str(ei.value)
+    assert (await breaker.status()).last_failure_class == "AuthFailed"
 
 
 async def test_alphavantage_percent_strings_parsed():
@@ -103,3 +123,10 @@ async def test_alphavantage_key_never_in_error():
 def test_alphavantage_config():
     assert CONFIG.requests_per_second == 1 / 12
     assert "KEY123" not in repr(CONFIG)
+
+
+async def test_alphavantage_key_hidden_in_transport_error():
+    av, _, _ = client(unreachable)
+    with pytest.raises(SourceDown) as ei:
+        await av.get_quote("IBM")
+    assert_key_hidden(ei.value)

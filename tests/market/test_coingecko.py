@@ -8,7 +8,7 @@ from connectors.coingecko.client import (
     CoinGeckoClientConfig,
     _build_http,
 )
-from connectors.common.exceptions import BadData, NotFound
+from connectors.common.exceptions import BadData, NotFound, RateLimited
 from tests.market.common import fixture, make, serve
 
 
@@ -86,3 +86,16 @@ async def test_coingecko_owns_only_its_own_http():
     cg, _, _ = prices()
     await cg.aclose()
     assert not cg._http._client.is_closed
+
+
+@pytest.mark.parametrize("code, expected", [(429, RateLimited), (10005, BadData)])
+async def test_coingecko_error_status_in_a_200(code, expected):
+    cg, _, breaker = prices(serve({"status": {"error_code": code, "error_message": "x"}}))
+    with pytest.raises(expected):
+        await cg.get_prices(["bitcoin"])
+    assert (await breaker.status()).last_failure_class == expected.__name__
+
+
+async def test_coingecko_status_coin_is_a_price():
+    cg, _, _ = prices(serve({"status": {"usd": 0.02}}))
+    assert (await cg.get_price("status")).price == 0.02

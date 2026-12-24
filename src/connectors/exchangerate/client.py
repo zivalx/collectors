@@ -1,11 +1,12 @@
 """ExchangeRate-API: v6 with a key (which goes in the path), else the open v4."""
 
-from collections.abc import Callable
-from typing import Any, TypeVar
+from typing import Any
 from urllib.parse import quote as url_quote
 
+import httpx
 from pydantic import Field
 
+from connectors.common.classify import error_for_response
 from connectors.common.config import BaseClientConfig
 from connectors.common.exceptions import (
     AuthFailed,
@@ -19,15 +20,14 @@ from connectors.common.source_client import SourceClient
 SOURCE = "exchangerate"
 PAIR_URL = "https://v6.exchangerate-api.com/v6/{key}/pair/{base}/{quote}"
 LATEST_URL = "https://api.exchangerate-api.com/v4/latest/{base}"
+# Refusals whose body may name the reason, which says more than the status.
+_REFUSALS = frozenset({400, 401, 403, 404, 429})
 _ERROR_TYPES: dict[str, type[SourceError]] = {
     "invalid-key": AuthFailed,
     "inactive-account": AuthFailed,
     "quota-reached": RateLimited,
     "unsupported-code": NotFound,
 }
-_SHAPE_ERRORS = (AttributeError, KeyError, TypeError, ValueError)
-
-T = TypeVar("T")
 
 
 class ExchangeRateClientConfig(BaseClientConfig):
@@ -54,11 +54,16 @@ def _rate(value: Any) -> float:
     return rate
 
 
+def _refusal(data: Any) -> SourceError:
+    error = _ERROR_TYPES.get(str(data.get("error-type")), BadData)
+    # The quota is monthly: retrying would only spend more of it.
+    wait = 3600 if data.get("error-type") == "quota-reached" else None
+    return error(f"{SOURCE}: request refused", source=SOURCE, retry_after=wait)
+
+
 def _pair_rate(data: Any) -> float:
     if data.get("result") != "success":
-        kind = data.get("error-type")
-        error = _ERROR_TYPES.get(kind, BadData)
-        raise error(f"{SOURCE}: request refused", source=SOURCE)
+        raise _refusal(data)
     return _rate(data["conversion_rate"])
 
 
@@ -93,26 +98,31 @@ class ExchangeRateClient:
             url = PAIR_URL.format(
                 key=self.config.api_key, base=base, quote=url_quote(quote, safe="")
             )
-            return await self._get(url, None, _pair_rate)
+            return await self._get_pair(url)
 
         def parse(data: Any) -> float | None:
             value = data["rates"].get(quote)
             return None if value is None else _rate(value)
 
-        rate = await self._get(LATEST_URL.format(base=base), None, parse)
+        rate = await self._http.get_parsed(LATEST_URL.format(base=base), parse)
         if rate is None:
             raise NotFound(f"{SOURCE}: currency not found", source=SOURCE)
         return rate
 
-    async def _get(self, url: str, params: dict[str, Any] | None, parse: Callable[[Any], T]) -> T:
-        """GET `url`, parsing inside the guarded call so the breaker sees failures."""
-        parsed: list[T] = []
+    async def _get_pair(self, url: str) -> float:
+        """The keyed call, where an error comes with a 2xx or a 4xx status."""
 
-        def validate(data: Any) -> None:
+        def refused(response: httpx.Response) -> None:
+            if response.status_code not in _REFUSALS:
+                return
             try:
-                parsed[:] = [parse(data)]
-            except _SHAPE_ERRORS:
-                raise BadData(f"{SOURCE}: unexpected payload", source=SOURCE) from None
+                body = response.json()
+            except ValueError:
+                body = None
+            if isinstance(body, dict) and body.get("result") == "error":
+                raise _refusal(body)
+            raise error_for_response(response, source=SOURCE, secrets=(self.config.api_key,))
 
-        await self._http.get_json(url, params=params, validate_json=validate)
-        return parsed[0]
+        return await self._http.get_parsed(
+            url, _pair_rate, pass_statuses=_REFUSALS, validate=refused
+        )

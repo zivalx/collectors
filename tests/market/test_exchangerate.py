@@ -2,11 +2,13 @@
 
 import logging
 
+import httpx
 import pytest
 
 from connectors.common.exceptions import (
     AuthFailed,
     BadData,
+    Blocked,
     NotFound,
     RateLimited,
     SourceDown,
@@ -82,3 +84,40 @@ def test_exchangerate_config():
     assert KEYED.requests_per_second == 1.0
     assert ExchangeRateClientConfig().api_key is None
     assert "KEY123" not in repr(KEYED)
+
+
+@pytest.mark.parametrize(
+    "status, error_type, expected",
+    [
+        (403, "invalid-key", AuthFailed),
+        (403, "inactive-account", AuthFailed),
+        (404, "unsupported-code", NotFound),
+        (400, "malformed-request", BadData),
+        (429, "quota-reached", RateLimited),
+    ],
+)
+async def test_exchangerate_error_body_on_4xx(status, error_type, expected):
+    body = {"result": "error", "error-type": error_type}
+    ex, seen, _ = client(serve(body, status=status))
+    with pytest.raises(expected):
+        await ex.get_rate("USD", "ILS")
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize("status, expected", [(401, AuthFailed), (403, Blocked), (404, NotFound)])
+async def test_exchangerate_4xx_without_error_body(status, expected):
+    ex, _, _ = client(lambda request: httpx.Response(status, text="<html>no</html>"))
+    with pytest.raises(expected) as ei:
+        await ex.get_rate("USD", "ILS")
+    assert "KEY123" not in str(ei.value)
+
+
+async def test_exchangerate_quota_reaches_the_breaker_without_retry():
+    ex, seen, breaker = client(fixture("exchangerate/v6_error_quota.json"))
+    with pytest.raises(RateLimited) as ei:
+        await ex.get_rate("USD", "ILS")
+    assert ei.value.retry_after == 3600
+    assert len(seen) == 1 and ex._http._sleep.calls == []
+    status = await breaker.status()
+    assert status.last_failure_class == "RateLimited"
+    assert status.consecutive_failures == 1

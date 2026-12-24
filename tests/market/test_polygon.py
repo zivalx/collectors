@@ -2,16 +2,25 @@
 
 from datetime import datetime, timezone
 
+import httpx
 import pytest
 
 from connectors.common.exceptions import (
+    AuthFailed,
     BadData,
+    Blocked,
     InvalidConfigError,
     NotFound,
     SourceDown,
 )
 from connectors.polygon.client import PolygonClient, PolygonClientConfig, _build_http
-from tests.market.common import fixture, make, serve
+from tests.market.common import (
+    assert_key_hidden,
+    fixture,
+    make,
+    serve,
+    unreachable,
+)
 from tests.support import fixture_json
 
 CONFIG = PolygonClientConfig(api_key="KEY123")
@@ -90,3 +99,35 @@ async def test_polygon_key_never_in_error():
 def test_polygon_config():
     assert CONFIG.requests_per_second == 5 / 60
     assert "KEY123" not in repr(CONFIG)
+
+
+async def test_polygon_key_hidden_in_transport_error():
+    pg, _, _ = client(unreachable)
+    with pytest.raises(SourceDown) as ei:
+        await pg.get_previous_close("AAPL")
+    assert_key_hidden(ei.value)
+
+
+@pytest.mark.parametrize(
+    "method, argument, endpoint",
+    [("get_snapshot", "AAPL", "snapshot"), ("get_movers", "gainers", "movers")],
+)
+async def test_polygon_plan_restriction_does_not_cool_down(method, argument, endpoint):
+    def handler(request):
+        if "/snapshot/" in request.url.path:
+            return httpx.Response(403, json={"status": "NOT_AUTHORIZED"})
+        return httpx.Response(200, json=fixture_json("polygon/prev.json"))
+
+    pg, seen, _ = client(handler)
+    for _ in range(6):
+        with pytest.raises(AuthFailed) as ei:
+            await getattr(pg, method)(argument)
+        assert str(ei.value) == f"polygon: plan does not include {endpoint}"
+    assert (await pg.get_previous_close("AAPL")).close == 1.5
+    assert len(seen) == 7
+
+
+async def test_polygon_previous_close_403_is_still_blocked():
+    pg, _, _ = client(serve({}, status=403))
+    with pytest.raises(Blocked):
+        await pg.get_previous_close("AAPL")
