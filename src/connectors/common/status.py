@@ -1,15 +1,18 @@
 """Per-source health snapshots and the places they are kept."""
 
 import json
+import logging
 import os
 import tempfile
 import threading
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, replace
-from datetime import datetime
+from dataclasses import asdict, dataclass, fields, replace
+from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Any, Protocol
+
+logger = logging.getLogger(__name__)
 
 _DATETIME_FIELDS = ("last_success_at", "last_failure_at", "cooldown_until")
 
@@ -31,6 +34,16 @@ class SourceStatus:
     consecutive_failures: int = 0
     cooldown_until: datetime | None = None
 
+    def __post_init__(self) -> None:
+        # A database may hand back naive datetimes; they are UTC.
+        for name in _DATETIME_FIELDS:
+            value = getattr(self, name)
+            if value is None:
+                continue
+            if value.tzinfo is None:
+                value = value.replace(tzinfo=timezone.utc)
+            object.__setattr__(self, name, value.astimezone(timezone.utc))
+
     def refreshed(self, now: datetime) -> "SourceStatus":
         """A copy whose state is right for `now`."""
         if self.cooldown_until is not None and self.cooldown_until > now:
@@ -51,7 +64,9 @@ class SourceStatus:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "SourceStatus":
-        values = dict(data)
+        # Unknown keys are skipped: a newer version may have written them.
+        known = {field.name for field in fields(cls)}
+        values = {key: value for key, value in data.items() if key in known}
         values["state"] = SourceState(values.get("state", SourceState.OK))
         for name in _DATETIME_FIELDS:
             if values.get(name) is not None:
@@ -95,9 +110,15 @@ class JsonFileStatusStore:
 
     def _read(self) -> dict[str, Any]:
         try:
-            return json.loads(self._path.read_text(encoding="utf-8"))
+            data = json.loads(self._path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return {}
+        except ValueError:  # bad JSON or bad encoding
+            data = None
+        if not isinstance(data, dict):
+            logger.warning("ignoring unreadable status file %s", self._path)
+            return {}
+        return data
 
     async def load(self, source: str) -> SourceStatus | None:
         data = self._read().get(source)

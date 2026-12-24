@@ -1,4 +1,5 @@
 import asyncio
+import threading
 from datetime import timedelta
 
 import pytest
@@ -11,7 +12,7 @@ from connectors.common.exceptions import (
     SourceCoolingDown,
     SourceDown,
 )
-from connectors.common.status import InMemoryStatusStore, SourceState
+from connectors.common.status import InMemoryStatusStore, SourceState, SourceStatus
 from tests.support import FakeClock
 
 
@@ -89,18 +90,153 @@ async def test_failed_probe_doubles_cooldown(clock):
     assert (await b.status()).cooldown_until == clock.now() + timedelta(seconds=120)
 
 
-async def test_cooldown_capped_at_six_hours(clock):
+async def fail_probes(breaker, clock, times):
+    """Sit out each cool-down, then fail the probe."""
+    for _ in range(times):
+        clock.advance(6 * 3600 + 1)
+        await fail(breaker, 1)
+
+
+async def test_cooldown_capped_at_six_hours(clock):  # 12 consecutive failures, threshold 3
     b = make(clock)
-    for _ in range(12):
-        await b.record_failure(SourceDown("x"))
-    assert (await b.status()).cooldown_until - clock.now() == timedelta(hours=6)
+    await fail(b, 3)
+    await fail_probes(b, clock, 9)
+    s = await b.status()
+    assert s.consecutive_failures == 12
+    assert s.cooldown_until - clock.now() == timedelta(hours=6)
 
 
 async def test_huge_failure_count_stays_capped(clock):
     b = make(clock)
-    for _ in range(1100):
-        await b.record_failure(SourceDown("x"))
+    await fail(b, 3)
+    await fail_probes(b, clock, 1100)
     assert (await b.status()).cooldown_until - clock.now() == timedelta(hours=6)
+
+
+async def test_concurrent_burst_opens_for_the_base_cooldown_only(clock):
+    b = make(clock, failure_threshold=5)
+    release = asyncio.Event()
+
+    async def slow_boom():
+        await release.wait()
+        raise SourceDown("x")
+
+    calls = [asyncio.create_task(b.run(slow_boom)) for _ in range(20)]
+    await asyncio.sleep(0)
+    release.set()
+    results = await asyncio.gather(*calls, return_exceptions=True)
+    assert all(isinstance(r, SourceDown) for r in results)
+    s = await b.status()
+    assert s.consecutive_failures == 5
+    assert s.cooldown_until == clock.now() + timedelta(seconds=60)
+
+
+async def test_failure_during_cooldown_only_updates_last_failure(clock):
+    b = make(clock)
+    await fail(b, 3)
+    until = clock.now() + timedelta(seconds=60)
+    clock.advance(5)
+    await b.record_failure(RateLimited("late"))
+    s = await b.status()
+    assert (s.consecutive_failures, s.cooldown_until) == (3, until)
+    assert (s.last_failure_class, s.last_failure_at, s.last_error) == (
+        "RateLimited",
+        clock.now(),
+        "late",
+    )
+
+
+async def test_later_failure_never_shortens_retry_after(clock):
+    b = make(clock, failure_threshold=1)
+    await b.record_failure(RateLimited("x", retry_after=3600))
+    until = clock.now() + timedelta(seconds=3600)
+    await b.record_failure(SourceDown("in flight"))
+    await b.record_failure(RateLimited("x", retry_after=10))
+    assert (await b.status()).cooldown_until == until
+
+
+async def test_longer_retry_after_in_flight_extends_cooldown(clock):
+    b = make(clock, failure_threshold=1)
+    await b.record_failure(SourceDown("x"))
+    await b.record_failure(RateLimited("x", retry_after=900))
+    s = await b.status()
+    assert s.cooldown_until == clock.now() + timedelta(seconds=900)
+    assert s.consecutive_failures == 1
+    await b.record_failure(RateLimited("x", retry_after=10**9))
+    assert (await b.status()).cooldown_until == clock.now() + timedelta(hours=6)
+
+
+async def test_run_redacts_given_secrets_from_last_error(clock):
+    b = make(clock)
+
+    async def bug():
+        raise ValueError("https://h/v1/KEY123/x")
+
+    with pytest.raises(ValueError):
+        await b.run(bug, secrets=("KEY123",))
+    assert (await b.status()).last_error == "https://h/v1/<redacted>/x"
+
+
+async def test_naive_datetimes_from_a_store_are_read_as_utc(clock):
+    naive = (clock.now() + timedelta(seconds=60)).replace(tzinfo=None)
+    store = InMemoryStatusStore()
+    await store.save(SourceStatus("s", consecutive_failures=3, cooldown_until=naive))
+    b = make(clock, store)
+    with pytest.raises(SourceCoolingDown) as ei:
+        await b.run(should_not_run)
+    assert ei.value.until == clock.now() + timedelta(seconds=60)
+
+
+def in_two_threads(main):
+    errors = []
+
+    def target():
+        try:
+            asyncio.run(main())
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=target) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert not any(thread.is_alive() for thread in threads)
+    return errors
+
+
+def test_threads_share_one_breaker_without_losing_counts():
+    b = CircuitBreaker(
+        "s", store=InMemoryStatusStore(), policy=BreakerPolicy(failure_threshold=10_000)
+    )
+
+    async def main():
+        for _ in range(200):
+            await fail(b, 1)
+
+    assert in_two_threads(main) == []
+    assert asyncio.run(b.status()).consecutive_failures == 400
+
+
+def test_only_one_probe_across_threads(clock):
+    b = make(clock)
+    asyncio.run(fail(b, 3))
+    clock.advance(61)
+    refused = threading.Event()
+    probes = []
+
+    async def probe():
+        probes.append(1)
+        assert refused.wait(timeout=5)  # blocks only this thread's loop
+
+    async def main():
+        try:
+            await b.run(probe)
+        except SourceCoolingDown:
+            refused.set()
+
+    assert in_two_threads(main) == []
+    assert len(probes) == 1
 
 
 async def test_only_one_probe_in_flight(clock):

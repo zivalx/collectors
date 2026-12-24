@@ -2,7 +2,7 @@
 
 import logging
 import threading
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import TypeVar
@@ -44,8 +44,9 @@ class CircuitBreaker:
     """The breaker for one source.
 
     Store errors are logged and swallowed: keeping status must never break the
-    call it describes. The lock is a `threading.Lock` held only around the probe
-    flag, never across an await, so one breaker works across event loops.
+    call it describes. The lock is a `threading.Lock` held only around in-memory
+    bookkeeping, never across an await, so one breaker works across event loops
+    and threads.
     """
 
     def __init__(
@@ -69,7 +70,10 @@ class CircuitBreaker:
         self._probing = False
 
     async def before_call(self) -> bool:
-        """Raise `SourceCoolingDown`, or say whether this call is the half-open probe."""
+        """Raise `SourceCoolingDown`, or say whether this call is the half-open probe.
+
+        Only `run` releases the probe flag, so calls must go through `run`.
+        """
         await self._sync()
         now = self._now()
         with self._lock:
@@ -84,48 +88,67 @@ class CircuitBreaker:
     async def record_success(self) -> None:
         await self._sync()
         now = self._now()
-        changed = (
-            self._status.consecutive_failures > 0
-            or self._status.cooldown_until is not None
-        )
-        self._update(
-            now, last_success_at=now, consecutive_failures=0, cooldown_until=None
-        )
+        with self._lock:
+            changed = (
+                self._status.consecutive_failures > 0
+                or self._status.cooldown_until is not None
+            )
+            self._update(
+                now, last_success_at=now, consecutive_failures=0, cooldown_until=None
+            )
         interval = timedelta(seconds=self._policy.persist_success_every)
         if changed or self._saved_at is None or now - self._saved_at >= interval:
             await self._save()
 
-    async def record_failure(self, error: BaseException) -> None:
+    async def record_failure(
+        self, error: BaseException, *, secrets: Sequence[str] = ()
+    ) -> None:
         if isinstance(error, NotFound):  # the source answered
             await self.record_success()
             return
         await self._sync()
         now = self._now()
-        changes = {
-            "last_failure_class": type(error).__name__,
-            "last_failure_at": now,
-            "last_error": redact(str(error))[:_MAX_ERROR_LENGTH],
-        }
-        if isinstance(error, SourceError) and error.trips_breaker:
-            failures = self._status.consecutive_failures + 1
-            changes["consecutive_failures"] = failures
-            if failures >= self._policy.failure_threshold:
-                seconds = self._policy.cooldown(failures, error.retry_after)
-                changes["cooldown_until"] = now + timedelta(seconds=seconds)
-        self._update(now, **changes)
+        last_error = redact(str(error), secrets)[:_MAX_ERROR_LENGTH]
+        with self._lock:
+            changes = {
+                "last_failure_class": type(error).__name__,
+                "last_failure_at": now,
+                "last_error": last_error,
+            }
+            if isinstance(error, SourceError) and error.trips_breaker:
+                changes.update(self._penalty(now, error.retry_after))
+            self._update(now, **changes)
         await self._save()
 
-    async def run(self, fn: Callable[[], Awaitable[T]]) -> T:
+    def _penalty(self, now: datetime, retry_after: float | None) -> dict:
+        """What a failure that counts changes. Call with the lock held."""
+        until = self._status.cooldown_until
+        if until is not None and until > now:
+            # A call that was already in flight when the breaker opened. It is
+            # not a new strike, but it may ask for a longer wait.
+            wait = min(retry_after or 0, self._policy.max_cooldown)
+            return {"cooldown_until": max(until, now + timedelta(seconds=wait))}
+        failures = self._status.consecutive_failures + 1
+        changes = {"consecutive_failures": failures}
+        if failures >= self._policy.failure_threshold:
+            seconds = self._policy.cooldown(failures, retry_after)
+            changes["cooldown_until"] = now + timedelta(seconds=seconds)
+        return changes
+
+    async def run(
+        self, fn: Callable[[], Awaitable[T]], *, secrets: Sequence[str] = ()
+    ) -> T:
         """Call `fn` unless the source is cooling down, and record how it went.
 
         Cancellation and other non-`Exception` exits say nothing about the source.
+        `secrets` are masked in the recorded error.
         """
         probe = await self.before_call()
         try:
             try:
                 result = await fn()
             except Exception as exc:
-                await self.record_failure(exc)
+                await self.record_failure(exc, secrets=secrets)
                 raise
             await self.record_success()
             return result
@@ -139,6 +162,7 @@ class CircuitBreaker:
         return self._status.refreshed(self._now())
 
     def _update(self, now: datetime, **changes) -> None:
+        """Apply `changes`. Call with the lock held."""
         self._status = replace(self._status, **changes).refreshed(now)
         self._revision += 1
 
@@ -161,8 +185,9 @@ class CircuitBreaker:
             stored = None
         self._synced_at = now
         # A change recorded while we were loading is newer than what we loaded.
-        if stored is not None and revision == self._revision:
-            self._status = stored
+        with self._lock:
+            if stored is not None and revision == self._revision:
+                self._status = stored
 
     async def _save(self) -> None:
         try:

@@ -91,6 +91,9 @@ async def guarded(
             mapped = None
             if classify is not None and not isinstance(exc, SourceError):
                 mapped = classify(exc)
+                if mapped is not None:
+                    # It was likely built from the original's text.
+                    mapped.args = tuple(redact(arg, secrets) for arg in mapped.args)
             if mapped is None:
                 mapped = error_for_exception(exc, source=source, secrets=secrets)
             if mapped is None:
@@ -98,4 +101,4 @@ async def guarded(
             # The original may carry a secret, so it is not printed with ours.
             raise mapped from None
 
-    return await breaker_for(source).run(attempt)
+    return await breaker_for(source).run(attempt, secrets=secrets)

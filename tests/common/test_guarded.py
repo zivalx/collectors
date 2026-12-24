@@ -74,6 +74,33 @@ async def test_guarded_mapped_error_hides_secret_context():
     assert ei.value.__suppress_context__ and "ConnectionError" not in printed
 
 
+async def test_guarded_secrets_reach_last_error_of_unmapped_exception():
+    async def call():
+        raise ValueError("https://h/v1/KEY123/x")
+
+    with pytest.raises(ValueError):
+        await guarded("fx", call, secrets=("KEY123",))
+    status = await guard.breaker_for("fx").status()
+    assert status.last_error == "https://h/v1/<redacted>/x"
+
+
+@pytest.mark.parametrize("message_of", [str, lambda e: e])
+async def test_guarded_redacts_classified_error(message_of):
+    async def call():
+        raise ValueError("https://h/v1/KEY123/x")
+
+    with pytest.raises(RateLimited) as ei:
+        await guarded(
+            "fx",
+            call,
+            classify=lambda e: RateLimited(message_of(e), retry_after=5),
+            secrets=("KEY123",),
+        )
+    assert str(ei.value) == "https://h/v1/<redacted>/x" and ei.value.retry_after == 5
+    status = await guard.breaker_for("fx").status()
+    assert status.last_error == "https://h/v1/<redacted>/x"
+
+
 async def test_guarded_reraises_unmapped_bug():
     with pytest.raises(TypeError):
         await guarded("yf", raises_type_error)

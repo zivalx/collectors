@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 import pytest
 
 from connectors.common import guard
@@ -58,6 +60,30 @@ async def test_json_file_store_round_trip(tmp_path):
     assert [x.source for x in await again.load_all()] == ["a", "b"]
     assert await again.load("a") == SourceStatus("a")
     assert [p.name for p in tmp_path.iterdir()] == ["status.json"]
+
+
+def test_from_dict_ignores_unknown_keys():
+    data = {**SourceStatus("s").to_dict(), "added_later": 1}
+    assert SourceStatus.from_dict(data) == SourceStatus("s")
+
+
+def test_naive_datetimes_become_utc():
+    data = {**SourceStatus("s").to_dict(), "cooldown_until": "2026-12-24T12:00:00"}
+    expected = datetime(2026, 12, 24, 12, tzinfo=timezone.utc)
+    assert SourceStatus.from_dict(data).cooldown_until == expected
+    built = SourceStatus("s", last_success_at=datetime(2026, 12, 24, 12))
+    assert built.last_success_at == expected
+
+
+@pytest.mark.parametrize("content", [b"", b"{not json", b"[1]", b"\xff\xfe"])
+async def test_json_file_store_treats_unreadable_file_as_empty(tmp_path, caplog, content):
+    path = tmp_path / "status.json"
+    path.write_bytes(content)
+    store = JsonFileStatusStore(path)
+    assert await store.load_all() == [] and await store.load("a") is None
+    assert "status.json" in caplog.text
+    await store.save(SourceStatus("a"))
+    assert await store.load_all() == [SourceStatus("a")]
 
 
 async def test_source_statuses_lists_registry_sources():
