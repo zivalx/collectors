@@ -13,13 +13,17 @@ from connectors.sec.models import FilingSummary
 SOURCE = "sec"
 
 
-def _edgar_recent_filings(symbol: str, identity: str, limit: int) -> list[dict[str, Any]]:
-    """The blocking edgartools calls."""
+def _import_edgar() -> Any:
     try:
         import edgar
     except ImportError:
         raise InvalidConfigError("install connectors[sec]") from None
+    return edgar
 
+
+def _edgar_recent_filings(symbol: str, identity: str, limit: int) -> list[dict[str, Any]]:
+    """The blocking edgartools calls."""
+    edgar = _import_edgar()
     edgar.set_identity(identity)
     filings = edgar.Company(symbol).get_filings().latest(limit)
     if filings is None:
@@ -48,6 +52,8 @@ async def recent_filings(symbol: str, *, identity: str, limit: int = 20) -> list
     """The company's latest filings. Errors are `SourceError`s, never an empty list."""
     if not (identity or "").strip():
         raise InvalidConfigError("SEC requests need an EDGAR identity")
+    # Before the guard: a missing extra is not the source's doing. Off the loop, as it is slow.
+    await asyncio.to_thread(_import_edgar)
 
     async def call() -> list[FilingSummary]:
         rows = await asyncio.to_thread(_edgar_recent_filings, symbol, identity, limit)

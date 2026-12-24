@@ -75,6 +75,7 @@ class SourceClient:
 
     Each call is one outcome on the source's breaker, however many attempts it
     takes. Errors are `SourceError`s with secrets masked and nothing chained.
+    Rates and pauses are per host, or shared by every host under `pace_key`.
     """
 
     def __init__(
@@ -84,6 +85,7 @@ class SourceClient:
         headers: Mapping[str, str] | None = None,
         timeout: float = 30.0,
         per_second: float | None = None,
+        pace_key: str | None = None,
         retry: RetryPolicy = RetryPolicy(),
         status_map: Mapping[int, type[SourceError]] | None = None,
         secrets: Sequence[str] = (),
@@ -101,6 +103,7 @@ class SourceClient:
         # A URL in an exception message holds the percent-encoded form.
         self._secrets = tuple({form for s in secrets for form in (s, quote(s))})
         self._per_second = per_second
+        self._pace_key = pace_key
         self._retry = retry
         self._status_map = status_map
         self._breaker = guard.breaker_for(source) if breaker is None else breaker
@@ -108,7 +111,7 @@ class SourceClient:
         self._sleep = sleep
         self._rng = rng
         self._clock_epoch = clock_epoch
-        self._rated_hosts: set[str] = set()
+        self._rated_keys: set[str] = set()
         self._client = httpx.AsyncClient(
             headers=headers,
             timeout=timeout,
@@ -240,20 +243,21 @@ class SourceClient:
     ) -> T:
         """The retry loop, run as one call on the breaker."""
         host = httpx.URL(url).host
-        if self._per_second is not None and host not in self._rated_hosts:
-            self._pacer.set_rate(host, self._per_second)
-            self._rated_hosts.add(host)
+        key = self._pace_key or host  # what the pacer knows this call by
+        if self._per_second is not None and key not in self._rated_keys:
+            self._pacer.set_rate(key, self._per_second)
+            self._rated_keys.add(key)
 
         async def attempts() -> T:
             attempt = 1
             while True:
                 try:
-                    response = await self._send(method, url, host, attempt, send)
+                    response = await self._send(method, url, host, key, attempt, send)
                     if response.status_code not in pass_statuses:
                         self._classify(response, expect_json)
                     return self._checked(check, response)
                 except RETRYABLE as error:
-                    wait = self._back_off(host, error, attempt)
+                    wait = self._back_off(key, error, attempt)
                     if wait is None:
                         raise
                 await self._sleep(wait)
@@ -262,19 +266,25 @@ class SourceClient:
         return await self._breaker.run(attempts, secrets=self._secrets)
 
     async def _send(
-        self, method: str, url: str, host: str, attempt: int, send: Mapping[str, Any]
+        self,
+        method: str,
+        url: str,
+        host: str,
+        key: str,
+        attempt: int,
+        send: Mapping[str, Any],
     ) -> httpx.Response:
         """One paced request, with transport failures mapped and one log line.
 
         A host paused for longer than we would wait is not called at all.
         """
-        paused = self._pacer.paused_for(host)
+        paused = self._pacer.paused_for(key)
         if paused > self._retry.max_retry_after:
             self._log(host, RateLimited.__name__, attempt)
             raise RateLimited(
                 f"{self.source}: host paused", source=self.source, retry_after=paused
             )
-        await self._pacer.acquire(host, self._sleep)
+        await self._pacer.acquire(key, self._sleep)
         token = _sending.set(self._secrets)
         try:
             response = await self._client.request(method, url, **send)
@@ -321,13 +331,13 @@ class SourceClient:
             error.args = tuple(redact(arg, self._secrets) for arg in error.args)
             raise error from None
 
-    def _back_off(self, host: str, error: SourceError, attempt: int) -> float | None:
-        """Pause the host if asked to; the wait before retrying, or None to give up."""
+    def _back_off(self, key: str, error: SourceError, attempt: int) -> float | None:
+        """Pause the pace key if asked to; the wait before retrying, or None to give up."""
         retry_after = error.retry_after
         if retry_after is not None and retry_after > self._retry.max_retry_after:
-            self._pacer.pause(host, min(retry_after, MAX_PAUSE))
+            self._pacer.pause(key, min(retry_after, MAX_PAUSE))
             return None
         wait = self._retry.delay(attempt, retry_after, self._rng())
         if isinstance(error, RateLimited):
-            self._pacer.pause(host, wait)
+            self._pacer.pause(key, wait)
         return wait if attempt < self._retry.max_attempts else None

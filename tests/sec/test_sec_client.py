@@ -327,3 +327,38 @@ async def test_fetch_form4_xml_rejects_a_page_that_is_not_xml(body):
     sec, _, _ = make(lambda r: httpx.Response(200, content=body))
     with pytest.raises(BadData):
         await sec.fetch_form4_xml(_ref())
+
+
+# --- one rate for all SEC hosts ---
+
+
+def _www_and_efts(request):
+    if request.url.host == "efts.sec.gov":
+        return httpx.Response(200, json=efts([], 0))
+    if request.url.path.endswith(".xml"):
+        return httpx.Response(200, content=b"<ownershipDocument/>")
+    return httpx.Response(200, json=tickers_payload(1000))
+
+
+async def test_www_and_efts_are_paced_together():
+    sec, seen, sleep = make(_www_and_efts, requests_per_second=4.0)
+    await sec.get_company_tickers()
+    await sec.search_filings(["4"], DAY, DAY)
+    await sec.fetch_form4_xml(_ref())
+    await sec.search_filings(["4"], DAY, DAY)
+    assert [r.url.host for r in seen] == ["www.sec.gov", "efts.sec.gov"] * 2
+    assert sleep.calls == [pytest.approx(0.25)] * 3
+
+
+async def test_403_on_efts_pauses_www_too():
+    def handler(request):
+        if request.url.host == "efts.sec.gov":
+            return httpx.Response(403)
+        return _www_and_efts(request)
+
+    sec, _, sleep = make(handler)
+    with pytest.raises(RateLimited):
+        await sec.search_filings(["4"], DAY, DAY)
+    del sleep.calls[:]
+    await sec.get_company_tickers()
+    assert sleep.calls == [pytest.approx(16.0)]  # the pause left by the last efts 403

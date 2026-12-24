@@ -535,3 +535,39 @@ async def test_get_parsed_retries_a_retryable_source_error():
 async def test_get_parsed_passed_status_is_none_and_not_parsed():
     client, _, _, _ = make(replies(reply(403, text="no")))
     assert await client.get_parsed("https://h/x", lambda data: 1 / 0, pass_statuses={403}) is None
+
+
+async def test_hosts_with_one_pace_key_share_the_rate():
+    c, _, sleep, seen = make(replies(reply(200)), per_second=1, pace_key="x")
+    await c.get("https://a.x/1")
+    await c.get("https://b.x/2")
+    await c.get("https://a.x/3")
+    assert [r.url.host for r in seen] == ["a.x", "b.x", "a.x"]
+    assert sleep.calls == [pytest.approx(1.0), pytest.approx(1.0)]
+    assert c._pacer.rates == [("x", 1)]
+
+
+async def test_a_429_on_one_host_holds_the_others_of_its_pace_key(caplog):
+    handler = replies(reply(429, headers={"Retry-After": "600"}), reply(200))
+    c, _, _, seen = make(handler, pace_key="x")
+    with caplog.at_level(logging.INFO, logger="connectors"):
+        with pytest.raises(RateLimited):
+            await c.get("https://a.x/")
+        with pytest.raises(RateLimited) as held:
+            await c.get("https://b.x/")
+    assert held.value.retry_after == pytest.approx(MAX_PAUSE)
+    assert len(seen) == 1
+    assert {p[0] for p in c._pacer.pauses} == {"x"}
+    assert "host=b.x" in caplog.text and "host=x " not in caplog.text
+
+
+async def test_a_short_pause_is_waited_out_by_the_other_host():
+    c, _, sleep, _ = make(
+        replies(reply(429, headers={"Retry-After": "9"}), reply(200)),
+        pace_key="x",
+        retry=RetryPolicy(max_attempts=1),
+    )
+    with pytest.raises(RateLimited):
+        await c.get("https://a.x/")
+    await c.get("https://b.x/")
+    assert sleep.calls == [pytest.approx(9.0)]

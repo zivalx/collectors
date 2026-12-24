@@ -21,6 +21,7 @@ from connectors.sec.models import ARCHIVES, CompanyTicker, EftsHit, EftsResult, 
 logger = logging.getLogger(__name__)
 
 SOURCE = "sec"
+PACE_KEY = "sec.gov"  # SEC limits per IP, so its hosts share one rate and one pause
 MAX_PER_SECOND = 10.0
 GENERIC_UA = "connectors/0.2 (SEC reader)"
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
@@ -57,6 +58,7 @@ def _build_http(config: SecClientConfig, **overrides: Any) -> SourceClient:
         },
         "timeout": config.timeout,
         "per_second": config.requests_per_second,
+        "pace_key": PACE_KEY,
         "retry": RetryPolicy(max_attempts=3, base_delay=5.0, max_delay=120.0),
         "status_map": {403: RateLimited},
     }

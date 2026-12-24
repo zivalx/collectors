@@ -24,6 +24,7 @@ def _fake(monkeypatch, result):
             raise result
         return result
 
+    monkeypatch.setitem(sys.modules, "edgar", type(sys)("edgar"))  # "installed"
     monkeypatch.setattr(filings, "_edgar_recent_filings", fetch)
     return calls
 
@@ -77,6 +78,19 @@ async def test_missing_edgartools_is_invalid_config(monkeypatch):
     monkeypatch.setitem(sys.modules, "edgar", None)  # makes `import edgar` fail
     with pytest.raises(InvalidConfigError, match=r"install connectors\[sec\]"):
         await recent_filings("AAPL", identity=IDENTITY)
+    assert await guard.source_statuses() == []
+
+
+async def test_missing_edgartools_is_not_hidden_by_a_cool_down(monkeypatch):
+    _fake(monkeypatch, ConnectionError("boom"))
+    for _ in range(5):
+        with pytest.raises(SourceDown):
+            await recent_filings("AAPL", identity=IDENTITY)
+    before = await guard.source_statuses()
+    monkeypatch.setitem(sys.modules, "edgar", None)
+    with pytest.raises(InvalidConfigError):
+        await recent_filings("AAPL", identity=IDENTITY)
+    assert await guard.source_statuses() == before
 
 
 class _Filing:
