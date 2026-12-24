@@ -4,6 +4,15 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
+from connectors.common.exceptions import (
+    Blocked,
+    ConnectorError,
+    DataFetchError,
+    NotFound,
+    RateLimited,
+)
+from connectors.common.redact import redact
+
 _BLOCK_MARKERS = (
     "sign in to confirm you",
     "ipblocked",
@@ -16,6 +25,18 @@ def is_block_error(error: Optional[object]) -> bool:
     """True if an error message looks like a YouTube bot/IP block."""
     text = str(error or "").lower()
     return any(m in text for m in _BLOCK_MARKERS) or bool(re.search(r"\b429\b", text))
+
+
+def classify_ytdlp_error(exc: BaseException) -> ConnectorError:
+    """The shared error a yt-dlp exception stands for, its message redacted."""
+    message = redact(exc)
+    if "HTTP Error 429" in message:
+        return RateLimited(message, source="youtube", status=429)
+    if is_block_error(message):
+        return Blocked(message, source="youtube")
+    if "Video unavailable" in message or "Private video" in message:
+        return NotFound(message, source="youtube")
+    return DataFetchError(message)
 
 
 def validate_youtube_url(url: str) -> bool:

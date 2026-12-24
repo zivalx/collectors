@@ -1,10 +1,11 @@
 """High-level GNews API data collector."""
 
 import asyncio
-from typing import List
+from typing import List, Optional
 from datetime import datetime
 import logging
 
+from connectors.common.source_client import SourceClient
 from connectors.gnews.client import GNewsClient
 from connectors.gnews.models import (
     GNewsClientConfig,
@@ -27,13 +28,17 @@ class GNewsCollector:
     - This ensures GNews API issues won't break calling applications
     """
 
-    def __init__(self, config: GNewsClientConfig):
+    def __init__(
+        self, config: GNewsClientConfig, *, http: Optional[SourceClient] = None
+    ):
         """Initialize GNews collector.
 
         Args:
             config: GNews client configuration with API key
+            http: SourceClient to use instead of building one
         """
         self.config = config
+        self._http = http
 
     async def fetch(self, spec: GNewsCollectSpec) -> GNewsResult:
         """Fetch news articles according to specification.
@@ -79,7 +84,7 @@ class GNewsCollector:
                 f"(max: {spec.max_results})"
             )
 
-            async with GNewsClient(self.config) as client:
+            async with GNewsClient(self.config, http=self._http) as client:
                 # Fetch articles
                 data = await client.search(
                     q=spec.query,

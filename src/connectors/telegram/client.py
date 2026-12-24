@@ -7,9 +7,40 @@ from typing import List, Optional
 import logging
 
 from connectors.telegram.models import TelegramClientConfig
-from connectors.common.exceptions import AuthenticationError, DataFetchError
+from connectors.common.exceptions import (
+    AuthenticationError,
+    AuthFailed,
+    Blocked,
+    ConnectorError,
+    DataFetchError,
+    NotFound,
+    RateLimited,
+)
+from connectors.common.redact import redact
 
 logger = logging.getLogger(__name__)
+
+# Telethon exception class names; matched by name so the mapping needs no SDK.
+_ERRORS = {
+    "FloodWaitError": RateLimited,
+    "ChannelPrivateError": Blocked,
+    "UsernameNotOccupiedError": NotFound,
+    "UsernameInvalidError": NotFound,
+    "AuthKeyUnregisteredError": AuthFailed,
+}
+
+
+def _classify(exc: BaseException) -> ConnectorError:
+    """The shared error a Telethon exception stands for, its message redacted."""
+    message = redact(exc)
+    error_class = _ERRORS.get(type(exc).__name__)
+    if error_class is None:
+        return DataFetchError(message)
+    return error_class(
+        message,
+        source="telegram",
+        retry_after=getattr(exc, "seconds", None) if error_class is RateLimited else None,
+    )
 
 
 class TelegramClient:
@@ -102,7 +133,7 @@ class TelegramClient:
             List of Telethon Message objects with replies attached
 
         Raises:
-            DataFetchError: If fetching fails
+            RateLimited, Blocked, NotFound, AuthFailed, DataFetchError: If fetching fails
         """
         try:
             # Get channel entity
@@ -146,4 +177,11 @@ class TelegramClient:
             return messages
 
         except Exception as e:
-            raise DataFetchError(f"Error fetching from channel {channel}: {e}")
+            error = _classify(e)
+            error.args = (
+                redact(
+                    f"Error fetching from channel {channel}: {error}",
+                    [self.config.api_hash],
+                ),
+            )
+            raise error from None
