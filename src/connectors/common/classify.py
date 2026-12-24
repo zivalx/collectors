@@ -64,15 +64,23 @@ def _seconds_until_date(value: str, now_epoch: float) -> float | None:
     return when.timestamp() - now_epoch
 
 
-def parse_retry_after(headers: httpx.Headers, *, now_epoch: float) -> float | None:
-    """Seconds the source asked us to wait, or None if it did not say."""
+def parse_retry_after(
+    headers: httpx.Headers, *, now_epoch: float, reset_headers: bool = True
+) -> float | None:
+    """Seconds the source asked us to wait, or None if it did not say.
+
+    `Retry-After` is always read. The rate-limit window resets
+    (`x-ratelimit-reset` and kin) are read only if `reset_headers`: some
+    sources send them on every response, so they mean a wait only on a
+    rate-limit answer.
+    """
     seconds = None
     retry_after = headers.get("retry-after")
     if retry_after is not None:
         seconds = _number(retry_after)
         if seconds is None:
             seconds = _seconds_until_date(retry_after, now_epoch)
-    if seconds is None:
+    if seconds is None and reset_headers:
         reset = next((headers[name] for name in _RESET_HEADERS if name in headers), None)
         if reset is not None:
             seconds = _number(reset)
@@ -125,7 +133,8 @@ def error_for_response(
 ) -> SourceError | None:
     """The error this response stands for, or None if it is usable.
 
-    `status_map` overrides the default class for a status.
+    `status_map` overrides the default class for a status. Only a
+    `RateLimited` takes its wait from the rate-limit reset headers.
     """
     status = response.status_code
     error_class = (status_map or {}).get(status) or _error_class(response, expect_json)
@@ -140,6 +149,7 @@ def error_for_response(
         retry_after=parse_retry_after(
             response.headers,
             now_epoch=time.time() if now_epoch is None else now_epoch,
+            reset_headers=issubclass(error_class, RateLimited),
         ),
     )
 

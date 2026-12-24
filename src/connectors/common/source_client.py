@@ -14,7 +14,7 @@ import httpx
 
 from . import guard
 from .breaker import CircuitBreaker
-from .classify import error_for_exception, error_for_response
+from .classify import error_for_exception, error_for_response, parse_retry_after
 from .exceptions import RETRYABLE, BadData, RateLimited, SourceError
 from .pacing import MAX_PAUSE, HostPacer
 from .redact import redact
@@ -24,7 +24,16 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
 # What a parser raises on a payload of the wrong shape; pydantic errors are ValueErrors.
-_SHAPE_ERRORS = (AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError)
+# OSError: `datetime.fromtimestamp` on an absurd timestamp (EOVERFLOW); parsers are pure.
+_SHAPE_ERRORS = (
+    AttributeError,
+    KeyError,
+    IndexError,
+    TypeError,
+    ValueError,
+    OverflowError,
+    OSError,
+)
 
 # The secrets of the request this task is sending; None outside a SourceClient.
 _sending: ContextVar[tuple[str, ...] | None] = ContextVar("_sending", default=None)
@@ -107,7 +116,7 @@ class SourceClient:
         self._pace_key = pace_key
         self._retry = retry
         self._status_map = status_map
-        self._breaker = guard.breaker_for(source) if breaker is None else breaker
+        self._own_breaker = breaker
         self._pacer = guard.default_pacer() if pacer is None else pacer
         self._sleep = sleep
         self._rng = rng
@@ -120,6 +129,16 @@ class SourceClient:
             max_redirects=max_redirects,
             transport=transport,
         )
+
+    @property
+    def _breaker(self) -> CircuitBreaker:
+        """The injected breaker, else the registry's, looked up on each call.
+
+        A `guard.configure()` after this client was built then takes effect.
+        """
+        if self._own_breaker is not None:
+            return self._own_breaker
+        return guard.breaker_for(self.source)
 
     def add_secret(self, secret: str) -> None:
         """Also mask `secret`, such as a token learnt after construction."""
@@ -335,20 +354,34 @@ class SourceClient:
     def _checked(
         self, check: Callable[[httpx.Response], T], response: httpx.Response
     ) -> T:
-        """Run the caller's checks, masking and unchaining what they raise."""
+        """Run the caller's checks, masking and unchaining what they raise.
+
+        A `RateLimited` that names no wait takes the response's own.
+        """
         try:
             return check(response)
         except SourceError as error:
             error.args = tuple(redact(arg, self._secrets) for arg in error.args)
+            if isinstance(error, RateLimited) and error.retry_after is None:
+                error.retry_after = parse_retry_after(
+                    response.headers, now_epoch=self._clock_epoch()
+                )
             raise error from None
 
     def _back_off(self, key: str, error: SourceError, attempt: int) -> float | None:
-        """Pause the pace key if asked to; the wait before retrying, or None to give up."""
+        """The wait before retrying, or None to give up.
+
+        Only a `RateLimited` pauses the pace key for other callers. A wait
+        longer than `max_retry_after` is not waited out: the call gives up,
+        and a `RateLimited` leaves the key paused (at most `MAX_PAUSE`).
+        """
+        rate_limited = isinstance(error, RateLimited)
         retry_after = error.retry_after
         if retry_after is not None and retry_after > self._retry.max_retry_after:
-            self._pacer.pause(key, min(retry_after, MAX_PAUSE))
+            if rate_limited:
+                self._pacer.pause(key, min(retry_after, MAX_PAUSE))
             return None
         wait = self._retry.delay(attempt, retry_after, self._rng())
-        if isinstance(error, RateLimited):
+        if rate_limited:
             self._pacer.pause(key, wait)
         return wait if attempt < self._retry.max_attempts else None

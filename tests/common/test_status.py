@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -124,3 +124,88 @@ def test_configure_rebuilds_breakers_and_reset_restores_defaults():
     assert guard.breaker_for("s") is not before
     guard.reset_registry()
     assert guard.default_pacer() is not pacer
+
+
+def test_from_dict_keeps_datetime_values():
+    # asyncpg, psycopg and SQLAlchemy hand back datetimes for timestamptz columns.
+    aware = datetime(2026, 12, 24, 14, tzinfo=timezone(timedelta(hours=2)))
+    naive = datetime(2026, 12, 24, 12)
+    data = {
+        **SourceStatus("s").to_dict(),
+        "last_success_at": aware,
+        "cooldown_until": naive,
+    }
+    expected = datetime(2026, 12, 24, 12, tzinfo=timezone.utc)
+    status = SourceStatus.from_dict(data)
+    assert status.last_success_at == expected and status.cooldown_until == expected
+    assert status.cooldown_until.tzinfo is timezone.utc
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2026-12-24T12:00:00Z",
+        "2026-12-24T12:00:00.250000Z",
+        "2026-12-24 12:00:00+00",
+        "2026-12-24T14:00:00+02",
+        "2026-12-24T12:00:00+00:00",
+    ],
+)
+def test_from_dict_parses_z_and_short_offsets(text):
+    data = {**SourceStatus("s").to_dict(), "last_failure_at": text}
+    parsed = SourceStatus.from_dict(data).last_failure_at
+    assert parsed.replace(microsecond=0) == datetime(2026, 12, 24, 12, tzinfo=timezone.utc)
+
+
+def test_from_dict_date_only_string_is_midnight_utc():
+    data = {**SourceStatus("s").to_dict(), "last_failure_at": "2026-12-24"}
+    expected = datetime(2026, 12, 24, tzinfo=timezone.utc)
+    assert SourceStatus.from_dict(data).last_failure_at == expected
+
+
+async def test_readme_database_store_example_round_trips(clock):
+    rows = {}
+
+    class FakeDb:
+        """Hands back datetimes, as a database driver does for timestamptz."""
+
+        async def get_status(self, source):
+            return rows.get(source)
+
+        async def upsert_status(self, source, data):
+            rows[source] = {
+                key: datetime.fromisoformat(value) if key.endswith(("_at", "_until")) and value else value
+                for key, value in data.items()
+            }
+
+        async def all_statuses(self):
+            return list(rows.values())
+
+    db = FakeDb()
+
+    class DbStatusStore:  # as in README "StatusStore"
+        async def load(self, source):
+            row = await db.get_status(source)
+            return None if row is None else SourceStatus.from_dict(row)
+
+        async def save(self, status):
+            await db.upsert_status(status.source, status.to_dict())
+
+        async def load_all(self):
+            return [SourceStatus.from_dict(row) for row in await db.all_statuses()]
+
+    async def down():
+        raise SourceDown("HTTP 503")
+
+    guard.configure(store=DbStatusStore(), now=clock.now)
+    with pytest.raises(SourceDown):
+        await guard.breaker_for("s").run(down)
+    assert isinstance(rows["s"]["last_failure_at"], datetime)
+    # A fresh process: the stored row loads and is listed.
+    guard.configure(store=DbStatusStore(), now=clock.now)
+    [status] = await guard.source_statuses()
+    assert (status.source, status.consecutive_failures, status.last_failure_at) == (
+        "s",
+        1,
+        clock.now(),
+    )

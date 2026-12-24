@@ -191,6 +191,52 @@ async def test_long_retry_after_on_503_raises_at_once():
     with pytest.raises(SourceDown):
         await c.get("https://h/x")
     assert sleep.calls == [] and len(seen) == 1
+    # A server error does not pause the host: the next call is sent.
+    assert c._pacer.pauses == []
+    with pytest.raises(SourceDown):
+        await c.get("https://h/x")
+    assert len(seen) == 2
+
+
+async def test_short_retry_after_on_503_is_waited_and_retried_without_pause():
+    c, _, sleep, seen = make(
+        replies(reply(503, headers={"Retry-After": "7"}), reply(200))
+    )
+    assert (await c.get("https://h/x")).status_code == 200
+    assert sleep.calls == [7.0] and len(seen) == 2 and c._pacer.pauses == []
+
+
+async def test_503_with_reset_header_is_retried_normally():
+    # Reddit sends X-Ratelimit-Reset (up to 600 s) on every response, 5xx included.
+    c, _, sleep, seen = make(
+        replies(reply(503, headers={"x-ratelimit-reset": "400"}), reply(200))
+    )
+    assert (await c.get("https://h/x")).status_code == 200
+    assert sleep.calls == [pytest.approx(0.8)] and len(seen) == 2
+    assert c._pacer.pauses == [] and await failures(c) == 0
+
+
+async def test_429_with_long_reset_header_still_pauses_host():
+    c, _, sleep, seen = make(replies(reply(429, headers={"x-ratelimit-reset": "400"})))
+    with pytest.raises(RateLimited) as ei:
+        await c.get("https://h/x")
+    assert ei.value.retry_after == 400 and sleep.calls == [] and len(seen) == 1
+    assert [p[:2] for p in c._pacer.pauses] == [("h", MAX_PAUSE)]
+
+
+async def test_validator_rate_limited_takes_reset_header_when_it_gives_no_wait():
+    def validate(response):
+        if response.json()["limited"]:
+            raise RateLimited("t: slow down", source="t")
+
+    c, _, sleep, _ = make(
+        replies(
+            reply(200, json={"limited": True}, headers={"x-ratelimit-reset": "5"}),
+            reply(200, json={"limited": False}),
+        )
+    )
+    await c.get("https://h/x", validate=validate)
+    assert sleep.calls == [5.0]
 
 
 async def test_http_date_retry_after_raises_at_once_and_sets_cooldown():
@@ -479,6 +525,16 @@ async def test_defaults_come_from_guard():
     await c.aclose()
 
 
+async def test_configure_after_construction_takes_effect():
+    store = InMemoryStatusStore()
+    c = SourceClient("t", transport=mock_transport(lambda r: httpx.Response(200)))
+    guard.configure(store=store)
+    await c.get("https://h/x")
+    assert c._breaker is guard.breaker_for("t")
+    assert [s.source for s in await store.load_all()] == ["t"]
+    await c.aclose()
+
+
 @pytest.mark.parametrize("package", [connectors, connectors.common])
 def test_exports(package):
     names = (
@@ -503,7 +559,8 @@ async def test_get_parsed_returns_what_parse_makes():
 
 
 @pytest.mark.parametrize(
-    "error", [AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError]
+    "error",
+    [AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError, OSError],
 )
 async def test_get_parsed_shape_error_is_bad_data_and_counted(error):
     def parse(data):

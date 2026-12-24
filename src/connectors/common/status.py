@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 from collections.abc import Mapping
@@ -15,6 +16,22 @@ from typing import Any, Protocol
 logger = logging.getLogger(__name__)
 
 _DATETIME_FIELDS = ("last_success_at", "last_failure_at", "cooldown_until")
+# A UTC "Z", or an offset of hours only such as Postgres's "+00", after the time.
+_SHORT_OFFSET = re.compile(r"(?:Z|([+-]\d{2}))$")
+
+
+def _parse_datetime(value: Any) -> Any:
+    """A datetime from a database or JSON. Datetimes pass; strings are parsed.
+
+    Python 3.10's `fromisoformat` reads only its own `isoformat()` output, so a
+    trailing "Z" or "+HH" is spelt out as "+HH:00" first.
+    """
+    if not isinstance(value, str):
+        return value
+    match = _SHORT_OFFSET.search(value, 10)  # not the date's own "-24"
+    if match:
+        value = value[: match.start()] + f"{match.group(1) or '+00'}:00"
+    return datetime.fromisoformat(value)
 
 
 class SourceState(str, Enum):
@@ -70,7 +87,7 @@ class SourceStatus:
         values["state"] = SourceState(values.get("state", SourceState.OK))
         for name in _DATETIME_FIELDS:
             if values.get(name) is not None:
-                values[name] = datetime.fromisoformat(values[name])
+                values[name] = _parse_datetime(values[name])
         return cls(**values)
 
 

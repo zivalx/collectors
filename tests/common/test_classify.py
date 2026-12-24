@@ -175,3 +175,28 @@ def test_corrupt_body_is_bad_data():
 def test_source_error_is_returned_unchanged():
     original = Blocked("no", source="y")
     assert error_for_exception(original, source="x") is original
+
+
+@pytest.mark.parametrize("status", [500, 502, 503])
+def test_reset_headers_are_ignored_for_server_errors(status):
+    # Reddit and Twitter send their window reset on every response.
+    r = _resp(status, headers={"x-ratelimit-reset": "400", "x-rate-limit-reset": "400"})
+    assert error_for_response(r, source="x", now_epoch=0).retry_after is None
+
+
+def test_retry_after_is_kept_for_server_errors():
+    r = _resp(503, headers={"Retry-After": "7", "x-ratelimit-reset": "400"})
+    assert error_for_response(r, source="x", now_epoch=0).retry_after == 7.0
+
+
+def test_reset_headers_are_read_for_rate_limited_statuses():
+    r = _resp(429, headers={"x-ratelimit-reset": "5"})
+    assert error_for_response(r, source="x", now_epoch=0).retry_after == 5.0
+    mapped = _resp(503, headers={"ratelimit-reset": "9"})
+    e = error_for_response(mapped, source="x", status_map={503: RateLimited}, now_epoch=0)
+    assert isinstance(e, RateLimited) and e.retry_after == 9.0
+
+
+def test_parse_retry_after_without_reset_headers():
+    headers = httpx.Headers({"x-ratelimit-reset": "5"})
+    assert parse_retry_after(headers, now_epoch=0, reset_headers=False) is None
