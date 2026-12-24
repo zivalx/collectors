@@ -89,13 +89,15 @@ class CircuitBreaker:
         await self._sync()
         now = self._now()
         with self._lock:
-            changed = (
-                self._status.consecutive_failures > 0
-                or self._status.cooldown_until is not None
-            )
-            self._update(
-                now, last_success_at=now, consecutive_failures=0, cooldown_until=None
-            )
+            changes = {"last_success_at": now}
+            changed = False
+            until = self._status.cooldown_until
+            # During a cool-down this call was in flight before the breaker
+            # opened, so it does not close it. The probe runs after `until`.
+            if until is None or until <= now:
+                changed = self._status.consecutive_failures > 0 or until is not None
+                changes.update(consecutive_failures=0, cooldown_until=None)
+            self._update(now, **changes)
         interval = timedelta(seconds=self._policy.persist_success_every)
         if changed or self._saved_at is None or now - self._saved_at >= interval:
             await self._save()

@@ -166,6 +166,40 @@ async def test_longer_retry_after_in_flight_extends_cooldown(clock):
     assert (await b.status()).cooldown_until == clock.now() + timedelta(hours=6)
 
 
+async def test_in_flight_success_does_not_close_an_active_cooldown(clock):
+    b = make(clock, failure_threshold=1)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_ok():
+        started.set()
+        await release.wait()
+        return "ok"
+
+    async def limited():
+        raise RateLimited("slow down", retry_after=3600)
+
+    in_flight = asyncio.create_task(b.run(slow_ok))
+    await started.wait()
+    await fail(b, 1, limited, RateLimited)
+    until = clock.now() + timedelta(seconds=3600)
+    clock.advance(5)
+    release.set()
+    assert await in_flight == "ok"
+    s = await b.status()
+    assert (s.state, s.consecutive_failures, s.cooldown_until) == (
+        SourceState.COOLING_DOWN,
+        1,
+        until,
+    )
+    assert s.last_success_at == clock.now()
+    clock.advance(3594)
+    with pytest.raises(SourceCoolingDown):
+        await b.run(should_not_run)
+    clock.advance(1)
+    assert await b.run(ok) == "ok"
+    assert (await b.status()).state is SourceState.OK
+
+
 async def test_run_redacts_given_secrets_from_last_error(clock):
     b = make(clock)
 
