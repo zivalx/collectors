@@ -11,6 +11,8 @@ from tenacity import (
 )
 import httpx
 
+from .exceptions import RateLimited, SourceDown
+
 
 def with_retry(
     max_attempts: int = 3,
@@ -18,6 +20,9 @@ def with_retry(
     max_wait: int = 10
 ):
     """Decorator for retrying async functions with exponential backoff.
+
+    Only rate limits, outages, transport errors and timeouts are retried; the
+    last error is raised as it is.
 
     Args:
         max_attempts: Maximum number of retry attempts
@@ -32,7 +37,10 @@ def with_retry(
     return retry(
         stop=stop_after_attempt(max_attempts),
         wait=wait_exponential(multiplier=1, min=min_wait, max=max_wait),
-        retry=retry_if_exception_type((httpx.HTTPError, asyncio.TimeoutError))
+        retry=retry_if_exception_type(
+            (RateLimited, SourceDown, httpx.TransportError, asyncio.TimeoutError)
+        ),
+        reraise=True,
     )
 
 
