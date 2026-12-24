@@ -4,6 +4,16 @@ import os
 import pytest
 from typing import Optional
 
+from connectors.common import guard
+
+
+@pytest.fixture(autouse=True)
+def _fresh_guard():
+    """Breakers and pacing are process-wide; no test may inherit another's."""
+    guard.reset_registry()
+    yield
+    guard.reset_registry()
+
 
 def get_env_var(key: str, default: Optional[str] = None) -> str:
     """Get environment variable or skip test if not set."""
