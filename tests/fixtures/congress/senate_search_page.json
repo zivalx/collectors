@@ -1,0 +1,11 @@
+{
+  "draw": 1,
+  "recordsTotal": 3,
+  "recordsFiltered": 3,
+  "result": "ok",
+  "data": [
+    ["Jane Q", "Example", "Example, Jane (Senator)", "<a href=\"/search/view/ptr/1a2b3c4d-0000-4000-8000-000000000001/\" target=\"_blank\">Periodic Transaction Report for 11/20/2026</a>", "11/21/2026"],
+    ["John", "Sample", "Sample, John (Senator)", "<a href=\"/search/view/paper/AB12CD34-0000-4000-8000-000000000002/\" target=\"_blank\">Periodic Transaction Report (Paper)</a>", "11/19/2026"],
+    ["Jane Q", "Example", "Example, Jane (Senator)", "<a href=\"/search/view/ptr/1a2b3c4d-0000-4000-8000-000000000003/\" target=\"_blank\">Periodic Transaction Report for 10/02/2026</a>", "10/03/2026"]
+  ]
+}
