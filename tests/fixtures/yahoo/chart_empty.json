@@ -1,0 +1,21 @@
+{
+ "chart": {
+  "result": [
+   {
+    "meta": {
+     "currency": "USD",
+     "exchangeTimezoneName": "America/New_York"
+    },
+    "timestamp": [],
+    "indicators": {
+     "quote": [
+      {
+       "close": []
+      }
+     ]
+    }
+   }
+  ],
+  "error": null
+ }
+}

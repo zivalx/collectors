@@ -1,0 +1,8 @@
+{"data": [
+  {"kind": "t1", "data": {"id": "c1", "body": "first", "replies": {"kind": "Listing", "data": {"children": [
+    {"kind": "t1", "data": {"id": "c2", "body": "reply", "replies": ""}},
+    {"kind": "more", "data": {"children": ["c3", "c4"]}}
+  ]}}}},
+  {"kind": "t1", "data": {"id": "c5", "body": "second", "replies": ""}},
+  {"kind": "more", "data": {"children": ["c6"]}}
+]}

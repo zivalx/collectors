@@ -6,14 +6,37 @@ from datetime import datetime
 import logging
 
 from connectors.twitter.models import TwitterClientConfig
-from connectors.common.http import with_retry
-from connectors.common.exceptions import (
-    AuthenticationError,
-    DataFetchError,
-    RateLimitError,
-)
+from connectors.common.exceptions import AuthFailed, BadData
+from connectors.common.source_client import RetryPolicy, SourceClient
 
 logger = logging.getLogger(__name__)
+
+SOURCE = "twitter"
+
+
+def _build_http(config: TwitterClientConfig, **overrides: Any) -> SourceClient:
+    """The connector's SourceClient. `overrides` are for test doubles."""
+    settings: Dict[str, Any] = {
+        "headers": {"Authorization": f"Bearer {config.bearer_token}"},
+        "timeout": config.timeout,
+        "retry": RetryPolicy(max_attempts=3, base_delay=1.0, max_delay=10.0),
+        "secrets": [config.bearer_token],
+    }
+    return SourceClient(SOURCE, **{**settings, **overrides})
+
+
+def _check_token(response: httpx.Response) -> None:
+    if response.status_code == 401:
+        raise AuthFailed("Invalid Twitter bearer token", source=SOURCE, status=401)
+
+
+def _payload(data: Any) -> Dict[str, Any]:
+    if not isinstance(data, dict):
+        raise BadData("Twitter API error: unexpected payload", source=SOURCE)
+    if "errors" in data:
+        raise BadData(f"Twitter API error: {data['errors']}", source=SOURCE)
+    len(data.get("data", []))  # a non-list here is BadData too
+    return data
 
 
 class TwitterClient:
@@ -24,28 +47,29 @@ class TwitterClient:
 
     BASE_URL = "https://api.twitter.com/2"
 
-    def __init__(self, config: TwitterClientConfig):
+    def __init__(
+        self, config: TwitterClientConfig, *, http: Optional[SourceClient] = None
+    ):
         """Initialize Twitter client.
 
         Args:
             config: Twitter client configuration with bearer token
+            http: SourceClient to use instead of building one
         """
         self.config = config
-        self._client = httpx.AsyncClient(
-            timeout=config.timeout,
-            headers={"Authorization": f"Bearer {config.bearer_token}"},
-        )
+        self._owns_http = http is None
+        self._http = _build_http(config) if http is None else http
 
     async def __aenter__(self):
         """Async context manager entry."""
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
-        """Async context manager exit - cleanup HTTP client."""
-        await self._client.aclose()
+        """Async context manager exit - close the HTTP client we built."""
+        if self._owns_http:
+            await self._http.aclose()
         logger.info("Twitter client closed")
 
-    @with_retry(max_attempts=3)
     async def search_recent(
         self,
         query: str,
@@ -67,9 +91,9 @@ class TwitterClient:
             Raw API response JSON
 
         Raises:
-            AuthenticationError: Invalid bearer token
-            RateLimitError: Rate limit exceeded
-            DataFetchError: Other API errors
+            AuthFailed: Invalid bearer token
+            RateLimited: Rate limit exceeded
+            SourceDown, BadData, Blocked: Other API errors
         """
         url = f"{self.BASE_URL}/tweets/search/recent"
         params = {
@@ -83,25 +107,13 @@ class TwitterClient:
         if end_time:
             params["end_time"] = end_time.isoformat().replace("+00:00", "Z")
 
-        try:
-            logger.info(f"Searching Twitter for: {query}")
-            response = await self._client.get(url, params=params)
-
-            # Handle specific error codes
-            if response.status_code == 401:
-                raise AuthenticationError("Invalid Twitter bearer token")
-            elif response.status_code == 429:
-                raise RateLimitError("Twitter API rate limit exceeded")
-
-            response.raise_for_status()
-            data = response.json()
-
-            logger.info(
-                f"Found {len(data.get('data', []))} tweets for query: {query}"
-            )
-            return data
-
-        except httpx.HTTPStatusError as e:
-            raise DataFetchError(f"Twitter API error: {e}")
-        except httpx.RequestError as e:
-            raise DataFetchError(f"Twitter request failed: {e}")
+        logger.info(f"Searching Twitter for: {query}")
+        data = await self._http.get_parsed(
+            url,
+            _payload,
+            params=params,
+            pass_statuses=(401,),
+            validate=_check_token,
+        )
+        logger.info(f"Found {len(data.get('data', []))} tweets for query: {query}")
+        return data

@@ -1,6 +1,11 @@
-"""Connectors - Framework-agnostic data collectors for Reddit, Telegram, YouTube, Twitter, Google Trends, and GNews."""
+"""Connectors - framework-agnostic data collectors behind one source guard.
 
-__version__ = "0.1.0"
+Subpackages: reddit, arctic_shift, telegram, youtube, twitter, pytrends, gnews,
+marketaux, polymarket, yahoo, coingecko, polygon, finnhub, alphavantage,
+exchangerate, fear_greed, sp500, sec, congress. `common` holds the guard.
+"""
+
+__version__ = "0.2.0"
 
 # Import common utilities so they're available at package level
 from connectors.common import (
@@ -11,6 +16,28 @@ from connectors.common import (
     RateLimitError,
     InvalidConfigError,
     DataFetchError,
+    SourceError,
+    RateLimited,
+    Blocked,
+    SourceDown,
+    NotFound,
+    AuthFailed,
+    BadData,
+    Incomplete,
+    SourceCoolingDown,
+    SourceClient,
+    RetryPolicy,
+    CircuitBreaker,
+    BreakerPolicy,
+    StatusStore,
+    InMemoryStatusStore,
+    JsonFileStatusStore,
+    SourceStatus,
+    SourceState,
+    expect,
+    guarded,
+    configure,
+    source_statuses,
 )
 from connectors.common.logging_config import setup_logging, disable_logging
 
@@ -24,6 +51,29 @@ __all__ = [
     'RateLimitError',
     'InvalidConfigError',
     'DataFetchError',
+    'SourceError',
+    'RateLimited',
+    'Blocked',
+    'SourceDown',
+    'NotFound',
+    'AuthFailed',
+    'BadData',
+    'Incomplete',
+    'SourceCoolingDown',
+    # Source layer
+    'SourceClient',
+    'RetryPolicy',
+    'CircuitBreaker',
+    'BreakerPolicy',
+    'StatusStore',
+    'InMemoryStatusStore',
+    'JsonFileStatusStore',
+    'SourceStatus',
+    'SourceState',
+    'expect',
+    'guarded',
+    'configure',
+    'source_statuses',
     # Logging
     'setup_logging',
     'disable_logging',

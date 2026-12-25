@@ -1,0 +1,40 @@
+{
+  "kind": "Listing",
+  "data": {
+    "after": "t3_page2",
+    "dist": 7,
+    "modhash": null,
+    "geo_filter": "",
+    "before": null,
+    "children": [
+      {"kind": "t3", "data": {"subreddit": "wallstreetbets", "id": "1p01aaa", "name": "t3_1p01aaa", "stickied": false,
+        "title": "$NVDA earnings play - 12/20c, YOLO", "selftext": "DD: the CEO says AI demand is at an ATH. IMO this prints. NFA",
+        "score": 412, "num_comments": 93, "permalink": "/r/wallstreetbets/comments/1p01aaa/nvda_earnings_play_1220c_yolo/",
+        "url": "https://www.reddit.com/r/wallstreetbets/comments/1p01aaa/nvda_earnings_play_1220c_yolo/", "author": "someone", "_age_minutes": 5}},
+      {"kind": "t3", "data": {"subreddit": "wallstreetbets", "id": "1p01bbb", "name": "t3_1p01bbb", "stickied": false,
+        "title": "TSLA to the moon", "selftext": "TSLA calls printing. Bought more TSLA on the dip.",
+        "score": 55, "num_comments": 12, "permalink": "/r/wallstreetbets/comments/1p01bbb/tsla_to_the_moon/",
+        "url": "https://i.redd.it/xyz.png", "author": "someone2", "_age_minutes": 20}},
+      {"kind": "t3", "data": {"subreddit": "wallstreetbets", "id": "1p01ccc", "name": "t3_1p01ccc", "stickied": false,
+        "title": "WHAT IS THE FED DOING JUST BUY SPY AND CHILL NOW", "selftext": "",
+        "score": 9, "num_comments": 2, "permalink": "/r/wallstreetbets/comments/1p01ccc/what_is_the_fed_doing/",
+        "url": "https://www.reddit.com/r/wallstreetbets/comments/1p01ccc/what_is_the_fed_doing/", "author": "someone3", "_age_minutes": 40}},
+      {"kind": "t3", "data": {"subreddit": "wallstreetbets", "id": "1p01ddd", "name": "t3_1p01ddd", "stickied": false,
+        "title": "Watchlist for tomorrow", "selftext": "$AAPL $MSFT $GOOG $AMZN $META $NFLX $AMD",
+        "score": 3, "num_comments": 1, "permalink": "/r/wallstreetbets/comments/1p01ddd/watchlist_for_tomorrow/",
+        "url": "https://www.reddit.com/r/wallstreetbets/comments/1p01ddd/watchlist_for_tomorrow/", "author": "someone4", "_age_minutes": 55}},
+      {"kind": "t3", "data": {"subreddit": "wallstreetbets", "id": "1p01eee", "name": "t3_1p01eee", "stickied": true,
+        "title": "Daily Discussion Thread for November 25, 2026", "selftext": "Your daily trading discussion. Be nice.",
+        "score": 120, "num_comments": 4500, "permalink": "/r/wallstreetbets/comments/1p01eee/daily_discussion_thread/",
+        "url": "https://www.reddit.com/r/wallstreetbets/comments/1p01eee/daily_discussion_thread/", "author": "AutoModerator", "_age_minutes": 70}},
+      {"kind": "t3", "data": {"subreddit": "wallstreetbets", "id": "1p01fff", "name": "t3_1p01fff", "stickied": false,
+        "title": "Lost 40k on $gme, USA is doomed", "selftext": "DD inside. Not financial advice.",
+        "score": 2000, "num_comments": 800, "permalink": "/r/wallstreetbets/comments/1p01fff/lost_40k_on_gme/",
+        "url": "https://www.reddit.com/r/wallstreetbets/comments/1p01fff/lost_40k_on_gme/", "author": "someone5", "_age_minutes": 90}},
+      {"kind": "t3", "data": {"subreddit": "wallstreetbets", "id": "1p01ggg", "name": "t3_1p01ggg", "stickied": false,
+        "title": "Thoughts on $PLTR?", "selftext": "[removed]",
+        "score": 1, "num_comments": 0, "permalink": "/r/wallstreetbets/comments/1p01ggg/thoughts_on_pltr/",
+        "url": "https://www.reddit.com/r/wallstreetbets/comments/1p01ggg/thoughts_on_pltr/", "author": "someone6", "_age_minutes": 120}}
+    ]
+  }
+}

@@ -1,9 +1,10 @@
 """High-level Twitter data collector."""
 
-from typing import List
+from typing import List, Optional
 from datetime import datetime
 import logging
 
+from connectors.common.source_client import SourceClient
 from connectors.twitter.client import TwitterClient
 from connectors.twitter.models import (
     TwitterClientConfig,
@@ -20,13 +21,17 @@ class TwitterCollector:
     Public API for collecting Twitter data according to a specification.
     """
 
-    def __init__(self, config: TwitterClientConfig):
+    def __init__(
+        self, config: TwitterClientConfig, *, http: Optional[SourceClient] = None
+    ):
         """Initialize Twitter collector.
 
         Args:
             config: Twitter client configuration with bearer token
+            http: SourceClient to use instead of building one
         """
         self.config = config
+        self._http = http
 
     async def fetch(self, spec: TwitterCollectSpec) -> List[Tweet]:
         """Fetch tweets according to specification.
@@ -54,7 +59,7 @@ class TwitterCollector:
         """
         tweets = []
 
-        async with TwitterClient(self.config) as client:
+        async with TwitterClient(self.config, http=self._http) as client:
             response = await client.search_recent(
                 query=spec.query,
                 max_results=spec.max_results,

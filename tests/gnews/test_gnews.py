@@ -1,5 +1,6 @@
 """Tests for GNews API connector."""
 
+import httpx
 import pytest
 from datetime import datetime, timedelta
 from connectors.gnews import (
@@ -9,6 +10,8 @@ from connectors.gnews import (
     GNewsArticle,
     GNewsResult,
 )
+from connectors.gnews.client import _build_http
+from tests.support import mock_transport
 
 
 class TestGNewsClientConfig:
@@ -227,7 +230,10 @@ class TestGNewsCollector:
             max_results=5,
         )
 
-        collector = GNewsCollector(config)
+        http = _build_http(
+            config, transport=mock_transport(lambda request: httpx.Response(401))
+        )
+        collector = GNewsCollector(config, http=http)
         result = await collector.fetch(spec)
 
         # Should fail gracefully

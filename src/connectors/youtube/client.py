@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from faster_whisper import WhisperModel
 
 from connectors.youtube.models import YouTubeClientConfig
-from connectors.youtube.utils import extract_video_id, clean_filename, is_block_error, video_published_at
+from connectors.youtube.utils import extract_video_id, clean_filename, is_block_error, video_published_at, classify_ytdlp_error
 from connectors.common.http import with_retry
 from connectors.common.exceptions import DataFetchError
 
@@ -127,7 +127,6 @@ class YouTubeClient:
                 logger.error(f"Failed to initialize Whisper model: {e}")
                 self._whisper_model = None
 
-    @with_retry(max_attempts=3)
     def _apply_cookies(self, ydl_opts: Dict[str, Any]) -> None:
         """Add the configured cookies file to yt-dlp options."""
         if self.config.cookies_file:
@@ -146,6 +145,7 @@ class YouTubeClient:
         session.cookies = jar
         return YouTubeTranscriptApi(http_client=session)
 
+    @with_retry(max_attempts=3)
     async def get_channel_videos(
         self,
         channel_name: str,
@@ -154,7 +154,7 @@ class YouTubeClient:
     ) -> List[str]:
         """Get recent video URLs from a channel.
 
-        Retries on transient network errors (3 attempts with exponential backoff).
+        Retries when rate limited (3 attempts with exponential backoff).
 
         Extracted from daigest/youtubeService.py lines 115-245.
 
@@ -167,7 +167,7 @@ class YouTubeClient:
             List of video URLs
 
         Raises:
-            DataFetchError: If channel fetch fails
+            RateLimited, Blocked, NotFound, DataFetchError: If channel fetch fails
         """
         normalized_name = channel_name.lstrip('@')
         url = f"https://www.youtube.com/@{normalized_name}/videos"
@@ -211,13 +211,15 @@ class YouTubeClient:
             return video_urls
 
         except Exception as e:
-            raise DataFetchError(f"Error fetching channel {channel_name}: {e}")
+            error = classify_ytdlp_error(e)
+            error.args = (f"Error fetching channel {channel_name}: {error}",)
+            raise error from None
 
     @with_retry(max_attempts=3)
     async def get_video_metadata(self, url: str) -> Dict[str, Any]:
         """Get video metadata using yt-dlp.
 
-        Retries on transient network errors (3 attempts with exponential backoff).
+        Retries when rate limited (3 attempts with exponential backoff).
 
         Extracted from trender/youtube_processor.py lines 109-144.
 
@@ -228,7 +230,7 @@ class YouTubeClient:
             Dictionary with metadata fields
 
         Raises:
-            DataFetchError: If metadata fetch fails
+            RateLimited, Blocked, NotFound, DataFetchError: If metadata fetch fails
         """
         ydl_opts = {
             'quiet': True,
@@ -261,7 +263,9 @@ class YouTubeClient:
                 'thumbnail': info.get('thumbnail', ''),
             }
         except Exception as e:
-            raise DataFetchError(f"Error getting metadata for {url}: {e}")
+            error = classify_ytdlp_error(e)
+            error.args = (f"Error getting metadata for {url}: {error}",)
+            raise error from None
 
     def _cache_path(self, video_id: str) -> Optional[Path]:
         if not self.config.transcript_cache_dir:

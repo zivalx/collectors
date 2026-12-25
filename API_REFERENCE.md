@@ -5,14 +5,15 @@ This guide shows how to use the connectors library **programmatically** from you
 ## Installation
 
 ```bash
-# Install from your application
-pip install git+https://github.com/yourusername/connectors.git
+pip install "connectors @ git+https://github.com/zivalx/collectors@v0.2.0"
 
-# Or install specific connectors
-pip install git+https://github.com/yourusername/connectors.git[reddit,youtube]
+# with extras
+pip install "connectors[reddit,yahoo-bulk,sec,congress] @ git+https://github.com/zivalx/collectors@v0.2.0"
+```
 
-# Or local development
-pip install -e /path/to/connectors[all]
+```bash
+# Local development
+pip install -e "/path/to/connectors[all]"
 ```
 
 ## Quick Start - Library Usage
@@ -411,6 +412,62 @@ tweet.quote_count            # Optional[int]
 
 ---
 
+## Source Guard API
+
+All names are importable from `connectors`. Behaviour and the error table are in
+the README "Source guard" section.
+
+| Name | Signature |
+|---|---|
+| `SourceClient` | `SourceClient(source, *, headers=None, timeout=30.0, per_second=None, pace_key=None, retry=RetryPolicy(), status_map=None, secrets=(), follow_redirects=True, max_redirects=10, breaker=None, pacer=None, transport=None, ...)` |
+| `.request` / `.get` / `.post` | `await request(method, url, *, params, headers, data, content, pass_statuses=(), expect_json=False, validate=None) -> httpx.Response` |
+| `.get_json` | `await get_json(url, *, validate_json=None, validate=None, **request_kwargs)` |
+| `.get_parsed` | `await get_parsed(url, parse, **kwargs)`; wrong-shape errors from `parse` become `BadData` |
+| others | `add_secret(secret)`, `pause(url, seconds)`, `cookies`, `await aclose()`, `async with` |
+| `RetryPolicy` | `max_attempts=3, base_delay=1.0, max_delay=30.0, jitter=0.2, max_retry_after=120.0` |
+| `BreakerPolicy` | `failure_threshold=5, base_cooldown=60.0, factor=2.0, max_cooldown=21600.0, persist_success_every=60.0, refresh_every=30.0` |
+| `CircuitBreaker` | `CircuitBreaker(source, *, store, policy=BreakerPolicy(), now=...)`; `await run(fn, *, secrets=())`, `await status()` |
+| `StatusStore` | protocol: `await load(source)`, `await save(status)`, `await load_all()` |
+| stores | `InMemoryStatusStore()`, `JsonFileStatusStore(path)` |
+| `SourceStatus` | `source, state, last_success_at, last_failure_class, last_failure_at, last_error, consecutive_failures, cooldown_until`; `to_dict()`, `from_dict(data)` (times as `datetime` or ISO string) |
+| `SourceState` | `OK`, `COOLING_DOWN`, `DOWN` |
+| `configure` | `configure(*, store=None, policy=None, now=None)`; a `SourceClient` without `breaker=` picks up the new breaker on its next call |
+| `guarded` | `await guarded(source, call, *, classify=None, secrets=())` |
+| `source_statuses` | `await source_statuses() -> list[SourceStatus]` |
+| `expect` | `expect(rows, *, min_count=None, min_fraction_of=None, fraction=0.9, source=None, what="rows")` |
+
+`validate` and `validate_json` run inside the retry loop and breaker: a
+`SourceError` they raise is retried and counted like a classified response.
+
+## Source Connectors API
+
+Clients take an optional config (required where there is a key or identity) and
+`http=` for a `SourceClient` of your own. All calls are async and raise
+`SourceError`s. `rps` is the default request rate per second.
+
+| Client | Config (main fields) | Methods |
+|---|---|---|
+| `yahoo.YahooClient` | `YahooClientConfig`: rps 2, `max_concurrency=4` | `get_chart(symbol, *, start, end, range_, interval="1d")`, `get_quote(symbol)`, `get_quotes(symbols)`, `get_fx_rate(currency)`, `get_fx_history(currency, start, end)`, `search(query, limit=10)`, `screener(scr_id, count=100)` |
+| `yahoo.download_closes` | extra `yahoo-bulk` | `download_closes(symbols, *, period="1y", chunk_size=100)` |
+| `coingecko.CoinGeckoClient` | rps 0.5 | `get_prices(coin_ids, vs_currency="usd")`, `get_price(coin_id)` |
+| `polygon.PolygonClient` | `api_key`, rps 5/60 | `get_previous_close(symbol)`, `get_snapshot(symbol)`, `get_movers("gainers"\|"losers")`; a `"DELAYED"` answer is data like `"OK"` |
+| `finnhub.FinnhubClient` | `api_key`, rps 1 | `get_quote(symbol)` |
+| `alphavantage.AlphaVantageClient` | `api_key`, rps 1/12 | `get_quote(symbol)`, `get_top_movers()` |
+| `exchangerate.ExchangeRateClient` | `api_key` optional, rps 1 | `get_rate(base, quote)` |
+| `fear_greed.CnnFearGreedClient`, `AlternativeMeClient` | rps 1 | `get_index()` |
+| `sp500.fetch_sp500_constituents` | | `await fetch_sp500_constituents(*, http=None, user_agent=...)`; `Incomplete` under 450 rows |
+| `marketaux.MarketauxClient` | `api_token`, rps 1 | `get_news(*, language="en", filter_entities=True, limit=50, symbols=None, published_after=None)` |
+| `sec.SecClient` | `identity="Name email"`, rps 4 (max 10) | `get_company_tickers()`, `search_filings(forms, start, end, *, query=None, max_pages=30)`, `search_form4_filings(start, end)` (a list that EDGAR may cap, with a warning logged; `search_filings` gives `EftsResult.truncated`), `fetch_form4_xml(ref)`; parse with `sec.parse_form4` |
+| `sec.recent_filings` | extra `sec` | `await recent_filings(symbol, *, identity, limit=20)` |
+| `congress.HouseClient` | `HouseClient(congress_http("house", user_agent=user_agent(identity)))` (`user_agent(identity, app="connectors/0.2")`); extra `congress` | `fetch_index(year, *, etag=None, last_modified=None)`, `fetch_ptr(url)` |
+| `congress.SenateSession` | `SenateSession(congress_http("senate", user_agent=...))` | `accept_agreement()`, `search_ptrs(start, end=None)`, `fetch_report(url)`, `fetch_ptr(ref)` |
+| `arctic_shift.ArcticShiftClient` | `ArcticShiftConfig`: rps 0.125 | `search_posts(subreddit, *, after, before, limit=100, sort="asc")`, `iter_posts(subreddit, start, end, *, window_days=7)`, `comment_tree(post_id, *, limit=9999)`; a post without `id` or `created_utc` is skipped with a warning |
+| `reddit.RedditOAuthClient` | `(client_id, client_secret, user_agent, *, min_interval=1.0)` | `fetch_new(subreddit, after=None, limit=100)` |
+
+For `congress`, you close the `SourceClient` you built.
+
+---
+
 ## Complete Example: Multi-Source Collection
 
 ```python
@@ -525,7 +582,8 @@ from connectors.common.exceptions import (
     AuthenticationError,
     RateLimitError,
     DataFetchError,
-    InvalidConfigError
+    InvalidConfigError,
+    ConnectorError
 )
 
 async def safe_collect():
@@ -555,6 +613,10 @@ async def safe_collect():
         # Bad configuration
         logger.error(f"Invalid config: {e}")
         raise
+
+    except ConnectorError as e:  # any other connector error
+        logger.error(f"Connector error: {e}")
+        return []
 ```
 
 ---

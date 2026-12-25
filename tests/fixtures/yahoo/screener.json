@@ -1,0 +1,14 @@
+{
+ "finance": {
+  "result": [
+   {
+    "id": "day_gainers",
+    "quotes": [
+     {"symbol": "AAA", "shortName": "Alpha Corp", "regularMarketChangePercent": 12.5},
+     {"symbol": "BBB", "regularMarketChangePercent": 8.25}
+    ]
+   }
+  ],
+  "error": null
+ }
+}

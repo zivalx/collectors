@@ -8,9 +8,46 @@ import logging
 
 from connectors.reddit.models import RedditClientConfig
 from connectors.common.http import RateLimiter
-from connectors.common.exceptions import AuthenticationError, DataFetchError
+from connectors.common.exceptions import (
+    AuthenticationError,
+    AuthFailed,
+    Blocked,
+    ConnectorError,
+    DataFetchError,
+    NotFound,
+    RateLimited,
+    SourceDown,
+)
+from connectors.common.classify import error_for_exception
+from connectors.common.redact import redact
 
 logger = logging.getLogger(__name__)
+
+# asyncprawcore exception class names; matched by name so the mapping needs no SDK.
+_ERRORS = {
+    "TooManyRequests": RateLimited,
+    "Forbidden": Blocked,
+    "NotFound": NotFound,
+    "Redirect": NotFound,  # an unknown subreddit redirects to the search page
+    "ServerError": SourceDown,
+    "RequestException": SourceDown,  # the request itself failed: connection, timeout
+}
+
+
+def _classify(exc: BaseException) -> ConnectorError:
+    """The shared error an asyncpraw exception stands for, its message redacted."""
+    message = redact(exc)
+    error_class = _ERRORS.get(type(exc).__name__)
+    if error_class is None:
+        # Base classes too: a rejected token is a subclass of ResponseException.
+        names = {cls.__name__ for cls in type(exc).__mro__}
+        status = getattr(getattr(exc, "response", None), "status", None)
+        if "OAuthException" in names or ("ResponseException" in names and status == 401):
+            error_class = AuthFailed
+    if error_class is None:
+        # Timeouts and connection errors are SourceDown.
+        return error_for_exception(exc, source="reddit") or DataFetchError(message)
+    return error_class(message, source="reddit")
 
 
 class RedditClient:
@@ -71,7 +108,8 @@ class RedditClient:
             List of asyncpraw Submission objects
 
         Raises:
-            DataFetchError: If fetching fails
+            RateLimited, Blocked, NotFound, SourceDown, AuthFailed, DataFetchError:
+                If fetching fails
         """
         if self._rate_limiter:
             await self._rate_limiter.acquire()
@@ -108,9 +146,14 @@ class RedditClient:
             return submissions
 
         except Exception as e:
-            raise DataFetchError(
-                f"Error fetching from r/{subreddit_name}: {e}"
+            error = _classify(e)
+            error.args = (
+                redact(
+                    f"Error fetching from r/{subreddit_name}: {error}",
+                    [self.config.client_secret],
+                ),
             )
+            raise error from None
 
     async def fetch_comments(self, submission) -> List[str]:
         """Fetch comments for a submission.

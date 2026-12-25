@@ -1,0 +1,15 @@
+{
+ "chart": {
+  "result": [
+   {
+    "meta": {
+     "currency": "USD",
+     "exchangeTimezoneName": "America/New_York",
+     "regularMarketPrice": 77.25,
+     "regularMarketTime": 1772557200
+    }
+   }
+  ],
+  "error": null
+ }
+}

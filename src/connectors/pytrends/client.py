@@ -7,9 +7,29 @@ import logging
 import pandas as pd
 
 from connectors.pytrends.models import PyTrendsClientConfig
-from connectors.common.exceptions import DataFetchError
+from connectors.common.classify import error_for_exception
+from connectors.common.exceptions import (
+    ConnectorError,
+    DataFetchError,
+    RateLimited,
+    SourceDown,
+)
+from connectors.common.redact import redact
 
 logger = logging.getLogger(__name__)
+
+
+def _classify(exc: BaseException) -> ConnectorError:
+    """The shared error a pytrends exception stands for, its message redacted."""
+    # Matched by name: the real class needs a response object to construct.
+    name = type(exc).__name__
+    if name == "TooManyRequestsError":
+        return RateLimited(redact(exc), source="pytrends")
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if name == "ResponseError" and isinstance(status, int) and status >= 500:
+        return SourceDown(redact(exc), source="pytrends", status=status)
+    # requests' ConnectionError and Timeout are OSErrors: SourceDown.
+    return error_for_exception(exc, source="pytrends") or DataFetchError(redact(exc))
 
 
 class PyTrendsClient:
@@ -64,7 +84,7 @@ class PyTrendsClient:
             DataFrame with interest over time data
 
         Raises:
-            DataFetchError: If request fails
+            RateLimited, DataFetchError: If request fails
         """
         try:
             def _fetch():
@@ -87,7 +107,9 @@ class PyTrendsClient:
             return df
 
         except Exception as e:
-            raise DataFetchError(f"Error fetching interest over time: {e}")
+            error = _classify(e)
+            error.args = (f"Error fetching interest over time: {error}",)
+            raise error from None
 
     async def get_related_queries(
         self,

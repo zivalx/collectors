@@ -115,36 +115,59 @@ for video in videos:
 
 ## Exception Types
 
-The library defines custom exceptions for different error scenarios:
-
 ```python
 from connectors import (
-    ConnectorError,         # Base exception
-    AuthenticationError,    # Invalid credentials
-    RateLimitError,        # API rate limit exceeded
-    InvalidConfigError,    # Bad configuration
-    DataFetchError,        # Failed to fetch data
+    ConnectorError,       # base of everything below
+    AuthenticationError,  # base of AuthFailed
+    RateLimitError,       # base of RateLimited
+    InvalidConfigError,   # bad configuration or missing extra
+    DataFetchError,       # base of the other source errors
+    SourceError,          # base of the source errors: .source, .status, .retry_after
 )
+```
+
+| Class | Meaning | Retried | Trips breaker | What to do |
+|---|---|---|---|---|
+| `RateLimited` | asked to slow down | yes | yes | wait `retry_after` |
+| `SourceDown` | unreachable or failing | yes | yes | try later or use a fallback |
+| `Blocked` | refused to serve us | no | yes | stop calling; check headers or identity |
+| `AuthFailed` | credentials rejected | no | yes | fix the key |
+| `BadData` | unusable answer | no | yes | check for a format change |
+| `NotFound` | no such item | no | no | skip the item |
+| `Incomplete` | too few records (`.got`, `.required`) | no | no | do not treat as complete |
+| `SourceCoolingDown` | breaker open (`.until`) | no | no | skip until `until` |
+
+```python
+from connectors import ConnectorError, RateLimited, SourceCoolingDown
 
 try:
-    collector = YouTubeCollector(config)
-    videos = await collector.fetch(spec)
-except AuthenticationError as e:
-    # Handle auth issues
-    print(f"Authentication failed: {e}")
-except RateLimitError as e:
-    # Wait and retry
-    print(f"Rate limited: {e}")
-except InvalidConfigError as e:
-    # Fix configuration
-    print(f"Invalid config: {e}")
-except DataFetchError as e:
-    # Handle fetch error
-    print(f"Data fetch failed: {e}")
+    quote = await client.get_quote("AAPL")
+except SourceCoolingDown as e:
+    print(f"{e.source} skipped until {e.until}")
+except RateLimited as e:
+    print(f"{e.source} rate limited, retry after {e.retry_after}")
 except ConnectorError as e:
-    # Catch-all for other connector errors
-    print(f"Connector error: {e}")
+    print(f"Fetch failed: {e}")
 ```
+
+Catching only `DataFetchError` misses `RateLimited` and `AuthFailed`.
+
+### Source status and request logs
+
+`SourceClient` logs one INFO line per attempt on `connectors.common.source_client`:
+`source_request source=... host=... status=... attempt=N`. That line has no URL or
+query string, and secrets are redacted from error messages. The `httpx` logger
+still logs each request's full URL at INFO, with the client's secrets masked. To
+quiet it:
+
+```python
+logging.getLogger("httpx").setLevel(logging.WARNING)
+```
+
+`await source_statuses()` returns a `SourceStatus` per source (`state`,
+`last_success_at`, `last_failure_class`, `last_failure_at`, `last_error`,
+`consecutive_failures`, `cooldown_until`). See the README "Source guard" section
+for `configure(store=...)`.
 
 ---
 

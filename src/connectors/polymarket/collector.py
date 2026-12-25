@@ -2,9 +2,12 @@
 
 import json
 import logging
+import math
 from datetime import datetime
-from typing import List
+from typing import List, Optional
 
+from connectors.common.exceptions import BadData
+from connectors.common.source_client import SourceClient
 from connectors.polymarket.gamma_client import GammaClient
 from connectors.polymarket.clob_client import CLOBClient
 from connectors.polymarket.models import (
@@ -24,6 +27,18 @@ from connectors.polymarket.models import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _price(data: object, key: str, token_id: str) -> float:
+    """`data[key]` as a finite number; a missing or bad price is BadData, never 0."""
+    value = data.get(key) if isinstance(data, dict) else None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        number = math.nan
+    if not math.isfinite(number):
+        raise BadData(f"polymarket: no {key} for token {token_id}", source="polymarket")
+    return number
 
 
 def _parse_market(raw: dict) -> Market:
@@ -121,14 +136,17 @@ class PolymarketCollector:
     Never raises -- returns status='failed' on error.
     """
 
-    def __init__(self, config: PolymarketClientConfig):
+    def __init__(
+        self, config: PolymarketClientConfig, *, http: Optional[SourceClient] = None
+    ):
         self.config = config
+        self._http = http
 
     async def fetch_markets(self, spec: MarketCollectSpec) -> PolymarketResult:
         """Discover and list markets. Uses search if spec.query is set."""
         result = PolymarketResult(collected_at=datetime.now())
         try:
-            async with GammaClient(self.config) as client:
+            async with GammaClient(self.config, http=self._http) as client:
                 if spec.query:
                     raw_markets = await client.search(spec.query)
                 else:
@@ -159,15 +177,16 @@ class PolymarketCollector:
         """Fetch current prices and optionally orderbooks for tokens."""
         result = PolymarketResult(collected_at=datetime.now())
         try:
-            async with CLOBClient(self.config) as client:
+            async with CLOBClient(self.config, http=self._http) as client:
+                last_error: Exception | None = None
                 for token_id in spec.token_ids:
                     try:
                         price_data = await client.get_price(token_id)
                         midpoint_data = await client.get_midpoint(token_id)
                         snapshot = PriceSnapshot(
                             token_id=token_id,
-                            ask=float(price_data.get("price", 0)),
-                            midpoint=float(midpoint_data.get("midpoint", 0)),
+                            ask=_price(price_data, "price", token_id),
+                            midpoint=_price(midpoint_data, "midpoint", token_id),
                         )
                         result.prices.append(snapshot)
 
@@ -190,8 +209,17 @@ class PolymarketCollector:
                             )
                             result.orderbooks.append(orderbook)
                     except Exception as e:
+                        last_error = e
                         logger.warning(f"Error fetching price for token {token_id}: {e}")
                 result.total_count = len(result.prices)
+                if spec.token_ids and not result.prices:
+                    result.status = "failed"
+                    result.error = (
+                        f"no price for any of {len(spec.token_ids)} tokens; "
+                        f"last error: {last_error}"
+                    )
+                    logger.error(f"Error fetching prices: {result.error}")
+                    return result
                 result.status = "success"
                 logger.info(f"Fetched prices for {result.total_count} tokens")
         except Exception as e:
@@ -204,7 +232,7 @@ class PolymarketCollector:
         """Fetch historical price time-series for a token."""
         result = PolymarketResult(collected_at=datetime.now())
         try:
-            async with CLOBClient(self.config) as client:
+            async with CLOBClient(self.config, http=self._http) as client:
                 start_ts = int(spec.from_date.timestamp()) if spec.from_date else None
                 end_ts = int(spec.to_date.timestamp()) if spec.to_date else None
                 raw = await client.get_price_history(
@@ -238,7 +266,7 @@ class PolymarketCollector:
         """Fetch events (groups of related markets)."""
         result = PolymarketResult(collected_at=datetime.now())
         try:
-            async with GammaClient(self.config) as client:
+            async with GammaClient(self.config, http=self._http) as client:
                 if spec.event_id:
                     raw_event = await client.get_event(spec.event_id)
                     result.events.append(_parse_event(raw_event))
