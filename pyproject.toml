@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "connectors"
-version = "0.2.0"
+version = "0.2.1"
 description = "Framework-agnostic data collectors with a shared source guard: Reddit, Arctic Shift, Telegram, YouTube, Twitter, Google Trends, GNews, MarketAux, Polymarket, Yahoo, CoinGecko, Polygon, Finnhub, Alpha Vantage, ExchangeRate-API, Fear & Greed, S&P 500, SEC EDGAR and US Congress disclosures"
 authors = [{name = "Your Name", email = "your.email@example.com"}]
 readme = "README.md"

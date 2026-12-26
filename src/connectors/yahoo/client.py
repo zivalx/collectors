@@ -35,14 +35,16 @@ from connectors.yahoo.models import (
 )
 from connectors.yahoo.units import normalize_quote_currency, value_scale
 
-SOURCE = "yahoo"
+SOURCE = "yahoo"  # everything read from the chart endpoint
+# Their own breakers: a refusal there must not cool down charts, quotes and FX.
+SCREENER_SOURCE = "yahoo_screener"
+SEARCH_SOURCE = "yahoo_search"
 CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
 SEARCH_URL = "https://query2.finance.yahoo.com/v1/finance/search"
 SCREENER_URL = "https://query2.finance.yahoo.com/v1/finance/screener/predefined/saved"
-DEFAULT_USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-)
+# Keep it short. On 2026-12-25 Yahoo answered a full Chrome string with HTTP 429 on
+# the screener and v7 quote (200 on chart); this one got 200 on chart and screener.
+DEFAULT_USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"
 # Yahoo explains these in the chart body, so it is read before they are classified.
 _CHART_ERROR_STATUSES = frozenset({400, 404, 422})
 # What walking a payload of the wrong shape raises; pydantic errors are ValueErrors.
@@ -264,6 +266,9 @@ class YahooClient:
         self.config = config or YahooClientConfig()
         self._owns_http = http is None
         self._http = _build_http(self.config) if http is None else http
+        # Same connection pool and pacing, so only `_http` is ever closed.
+        self._screener_http = self._http.with_source(SCREENER_SOURCE)
+        self._search_http = self._http.with_source(SEARCH_SOURCE)
 
     async def aclose(self) -> None:
         if self._owns_http:
@@ -334,12 +339,14 @@ class YahooClient:
     async def search(self, query: str, limit: int = 10) -> list[SearchHit]:
         """Every hit Yahoo has, of any quote type."""
         params = {"q": query, "quotesCount": limit, "newsCount": 0, "listsCount": 0}
-        return await self._http.get_parsed(SEARCH_URL, _search_hits, params=params)
+        return await self._search_http.get_parsed(SEARCH_URL, _search_hits, params=params)
 
     async def screener(self, scr_id: str, count: int = 100) -> list[ScreenerQuote]:
         """The symbols of one of Yahoo's predefined screeners."""
         params = {"formatted": "false", "scrIds": scr_id, "count": count}
-        return await self._http.get_parsed(SCREENER_URL, _screener_quotes, params=params)
+        return await self._screener_http.get_parsed(
+            SCREENER_URL, _screener_quotes, params=params
+        )
 
     async def _chart(
         self,

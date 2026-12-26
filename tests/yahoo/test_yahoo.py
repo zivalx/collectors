@@ -7,19 +7,27 @@ from datetime import date, datetime, timezone
 import httpx
 import pytest
 
-from connectors.common.breaker import CircuitBreaker
+from connectors.common import guard, source_statuses
+from connectors.common.breaker import BreakerPolicy, CircuitBreaker
 from connectors.common.exceptions import (
     BadData,
     Blocked,
     Incomplete,
     InvalidConfigError,
     NotFound,
+    RateLimited,
+    SourceCoolingDown,
     SourceDown,
 )
 from connectors.common.pacing import HostPacer
 from connectors.common.source_client import RetryPolicy
 from connectors.common.status import InMemoryStatusStore
-from connectors.yahoo.client import YahooClient, YahooClientConfig, _build_http
+from connectors.yahoo.client import (
+    DEFAULT_USER_AGENT,
+    YahooClient,
+    YahooClientConfig,
+    _build_http,
+)
 from connectors.yahoo.units import (
     YIELD_SCALES,
     normalize_quote_currency,
@@ -460,7 +468,8 @@ async def test_screener_without_quotes_is_bad_data(body):
     y, _, breaker = make(serve(body))
     with pytest.raises(BadData):
         await y.screener("day_gainers")
-    assert (await breaker.status()).consecutive_failures == 1
+    assert (await guard.breaker_for("yahoo_screener").status()).consecutive_failures == 1
+    assert (await breaker.status()).consecutive_failures == 0
 
 
 async def test_search_without_quotes_is_bad_data():
@@ -499,3 +508,54 @@ async def test_closes_only_the_http_it_built():
     async with injected:
         pass
     assert not injected._http._client.is_closed
+
+
+def test_default_user_agent_is_the_short_one():
+    # Yahoo answers a full Chrome string with 429 on the screener and v7 quote.
+    assert DEFAULT_USER_AGENT == "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"
+    assert YahooClientConfig().user_agent == DEFAULT_USER_AGENT
+
+
+@pytest.mark.parametrize(
+    "source,path,call",
+    [
+        ("yahoo_screener", "/screener/", lambda y: y.screener("day_gainers")),
+        ("yahoo_search", "/search", lambda y: y.search("apple")),
+    ],
+)
+async def test_refusals_off_the_chart_do_not_cool_chart_calls(source, path, call):
+    def handler(request):
+        if path in request.url.path:
+            return httpx.Response(429)
+        return httpx.Response(200, json=chart("chart_us"))
+
+    y, seen, chart_breaker = make(handler)
+    guard.configure(policy=BreakerPolicy(failure_threshold=1))
+
+    with pytest.raises(RateLimited) as refused:
+        await call(y)
+    assert refused.value.source == source
+    with pytest.raises(SourceCoolingDown) as cooling:
+        await call(y)
+    assert cooling.value.source == source
+
+    sent = len(seen)
+    assert (await y.get_quote("AAPL")).price > 0
+    assert len(seen) == sent + 1
+    assert (await chart_breaker.status()).consecutive_failures == 0
+    states = {s.source: s.consecutive_failures for s in await source_statuses()}
+    assert states[source] >= 1 and states.get("yahoo", 0) == 0
+
+
+@pytest.mark.parametrize(
+    "source,call",
+    [
+        ("yahoo_screener", lambda y: y.screener("day_gainers")),
+        ("yahoo_search", lambda y: y.search("apple")),
+    ],
+)
+async def test_bad_payload_off_the_chart_carries_its_source(source, call):
+    y, _, _ = make(serve({}))
+    with pytest.raises(BadData) as error:
+        await call(y)
+    assert error.value.source == source

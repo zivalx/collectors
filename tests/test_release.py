@@ -19,7 +19,7 @@ def _project() -> dict:
 
 
 def test_version_matches_pyproject():
-    assert connectors.__version__ == "0.2.0" == _project()["version"]
+    assert connectors.__version__ == "0.2.1" == _project()["version"]
 
 
 def test_all_extra_includes_every_connector_extra():
@@ -29,7 +29,7 @@ def test_all_extra_includes_every_connector_extra():
 
 
 def test_changelog_has_release_entry():
-    assert "## [0.2.0] - 2026-12-24" in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert "## [0.2.1] - 2026-12-26" in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
 
 
 def test_public_exports():

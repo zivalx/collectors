@@ -4,6 +4,29 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.1] - 2026-12-26
+
+### Fixed
+
+- Yahoo: the default User-Agent is now
+  `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)`. Verified on 2026-12-25 from
+  inside a container, Yahoo answered the full Chrome string with HTTP 429 on the
+  screener and v7 quote (200 on chart), and the short string with 200 on chart
+  and screener.
+- Yahoo: screener or search refusals no longer cool down chart, daily bar, quote
+  and FX calls.
+
+### Changed
+
+- `YahooClient.screener` reports to the source `yahoo_screener` and
+  `YahooClient.search` to `yahoo_search`, each with its own breaker; their errors
+  carry that `source`. Apps' health pages will show both names. Everything else
+  stays on `yahoo`.
+
+### Added
+
+- `SourceClient.with_source(source)`: the same client under another source name.
+
 ## [0.2.0] - 2026-12-24
 
 ### Added
