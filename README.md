@@ -49,10 +49,10 @@ posts = await collect_for_user(["python", "programming"])
 Pin a release tag:
 
 ```bash
-pip install "connectors @ git+https://github.com/zivalx/collectors@v0.2.0"
+pip install "connectors @ git+https://github.com/zivalx/collectors@v0.2.1"
 
 # with extras
-pip install "connectors[reddit,yahoo-bulk,sec,congress] @ git+https://github.com/zivalx/collectors@v0.2.0"
+pip install "connectors[reddit,yahoo-bulk,sec,congress] @ git+https://github.com/zivalx/collectors@v0.2.1"
 ```
 
 ```bash
@@ -87,7 +87,7 @@ do not appear there, and their unclassified `DataFetchError`s have no `.source`.
 | `gnews` | `GNewsCollector` | `gnews` | |
 | `marketaux` | `MarketauxClient` | `marketaux` | |
 | `polymarket` | `PolymarketCollector`; `gamma_client.GammaClient`, `clob_client.CLOBClient` | `polymarket` | |
-| `yahoo` | `YahooClient`; `download_closes` | `yahoo` | `yahoo-bulk` (`download_closes` only) |
+| `yahoo` | `YahooClient`; `download_closes` | `yahoo`, `yahoo_screener`, `yahoo_search` | `yahoo-bulk` (`download_closes` only) |
 | `coingecko` | `CoinGeckoClient` | `coingecko` | |
 | `polygon` | `PolygonClient` | `polygon` | |
 | `finnhub` | `FinnhubClient` | `finnhub` | |

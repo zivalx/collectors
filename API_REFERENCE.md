@@ -5,10 +5,10 @@ This guide shows how to use the connectors library **programmatically** from you
 ## Installation
 
 ```bash
-pip install "connectors @ git+https://github.com/zivalx/collectors@v0.2.0"
+pip install "connectors @ git+https://github.com/zivalx/collectors@v0.2.1"
 
 # with extras
-pip install "connectors[reddit,yahoo-bulk,sec,congress] @ git+https://github.com/zivalx/collectors@v0.2.0"
+pip install "connectors[reddit,yahoo-bulk,sec,congress] @ git+https://github.com/zivalx/collectors@v0.2.1"
 ```
 
 ```bash
@@ -423,6 +423,7 @@ the README "Source guard" section.
 | `.request` / `.get` / `.post` | `await request(method, url, *, params, headers, data, content, pass_statuses=(), expect_json=False, validate=None) -> httpx.Response` |
 | `.get_json` | `await get_json(url, *, validate_json=None, validate=None, **request_kwargs)` |
 | `.get_parsed` | `await get_parsed(url, parse, **kwargs)`; wrong-shape errors from `parse` become `BadData` |
+| `.with_source` | `with_source(source) -> SourceClient`: the same connections and pacing under another source name and breaker; close only the original |
 | others | `add_secret(secret)`, `pause(url, seconds)`, `cookies`, `await aclose()`, `async with` |
 | `RetryPolicy` | `max_attempts=3, base_delay=1.0, max_delay=30.0, jitter=0.2, max_retry_after=120.0` |
 | `BreakerPolicy` | `failure_threshold=5, base_cooldown=60.0, factor=2.0, max_cooldown=21600.0, persist_success_every=60.0, refresh_every=30.0` |
@@ -463,6 +464,10 @@ Clients take an optional config (required where there is a key or identity) and
 | `congress.SenateSession` | `SenateSession(congress_http("senate", user_agent=...))` | `accept_agreement()`, `search_ptrs(start, end=None)`, `fetch_report(url)`, `fetch_ptr(ref)` |
 | `arctic_shift.ArcticShiftClient` | `ArcticShiftConfig`: rps 0.125 | `search_posts(subreddit, *, after, before, limit=100, sort="asc")`, `iter_posts(subreddit, start, end, *, window_days=7)`, `comment_tree(post_id, *, limit=9999)`; a post without `id` or `created_utc` is skipped with a warning |
 | `reddit.RedditOAuthClient` | `(client_id, client_secret, user_agent, *, min_interval=1.0)` | `fetch_new(subreddit, after=None, limit=100)` |
+
+`YahooClient` reports `screener` to the source `yahoo_screener`, `search` to
+`yahoo_search`, and everything else (and `download_closes`) to `yahoo`, so each
+has its own breaker.
 
 For `congress`, you close the `SourceClient` you built.
 

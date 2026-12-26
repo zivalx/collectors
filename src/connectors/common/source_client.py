@@ -1,6 +1,7 @@
 """The one way a connector talks HTTP: paced, retried, guarded and secret-free."""
 
 import asyncio
+import copy
 import logging
 import random
 import time
@@ -139,6 +140,18 @@ class SourceClient:
         if self._own_breaker is not None:
             return self._own_breaker
         return guard.breaker_for(self.source)
+
+    def with_source(self, source: str) -> "SourceClient":
+        """This client under another source name, for endpoints that fail apart.
+
+        The view has that source's breaker from the registry, never one injected
+        here, and its errors carry the name. Connections, pacing, retries and
+        the secrets known so far are shared: close only the original.
+        """
+        view = copy.copy(self)
+        view.source = source
+        view._own_breaker = None
+        return view
 
     def add_secret(self, secret: str) -> None:
         """Also mask `secret`, such as a token learnt after construction."""

@@ -5,7 +5,7 @@ marketaux, polymarket, yahoo, coingecko, polygon, finnhub, alphavantage,
 exchangerate, fear_greed, sp500, sec, congress. `common` holds the guard.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 # Import common utilities so they're available at package level
 from connectors.common import (
