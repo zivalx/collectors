@@ -118,6 +118,7 @@ class TestYouTubeCollectSpec:
         assert spec.days_back == 7
 
 
+@pytest.mark.integration
 @pytest.mark.asyncio
 class TestYouTubeCollector:
     """Test YouTube collector (integration tests)."""

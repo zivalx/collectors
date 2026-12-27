@@ -99,4 +99,5 @@ class TestCollectorPassesWindow:
             )
             since = fake.fetch_messages.await_args.kwargs["since"]
         assert since.tzinfo is not None
-        assert abs((NOW - timedelta(days=7)) - since) < timedelta(seconds=30)
+        # not NOW: that is set at import, long before this runs in a full suite
+        assert abs((datetime.now(timezone.utc) - timedelta(days=7)) - since) < timedelta(seconds=30)

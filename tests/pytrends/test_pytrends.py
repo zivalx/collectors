@@ -69,6 +69,7 @@ class TestPyTrendsCollectSpec:
             PyTrendsCollectSpec(keywords=[])
 
 
+@pytest.mark.integration
 @pytest.mark.asyncio
 class TestPyTrendsCollector:
     """Test Google Trends collector (integration tests with real API)."""
