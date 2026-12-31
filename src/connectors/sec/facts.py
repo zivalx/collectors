@@ -3,7 +3,7 @@
 The parsers take the response bytes, so JSON decoding can run off the event loop and
 numbers stay `Decimal`, exactly as sent. A payload of the wrong shape raises one of the
 usual shape errors. A row that cannot be read is skipped. Over 3 of them that are also
-over 1% of the rows read are `BadData`.
+over 1% of the rows read are `BadData`, and so is a list with no readable row.
 """
 
 import json
@@ -66,7 +66,8 @@ def _read_rows(rows: Iterable[Any], read: Callable[[Any], T]) -> list[T]:
         except (AttributeError, KeyError, TypeError, ValueError):
             pass
     malformed = total - len(good)
-    if malformed > max(ALWAYS_TOLERATED, total * MAX_MALFORMED):
+    none_readable = malformed and not good
+    if none_readable or malformed > max(ALWAYS_TOLERATED, total * MAX_MALFORMED):
         raise BadData(
             f"{DATA_SOURCE}: {malformed} of {total} rows are malformed", source=DATA_SOURCE
         )

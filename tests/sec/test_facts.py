@@ -174,10 +174,17 @@ async def test_one_malformed_fact_is_skipped_and_logged_once(bad, caplog):
     assert skipped_lines(caplog) == ["source_skipped_rows source=sec_data count=1"]
 
 
-@pytest.mark.parametrize("good, bad", [(7, 3), (0, 3), (396, 4)])
+@pytest.mark.parametrize("good, bad", [(7, 3), (1, 3), (396, 4)])
 async def test_three_rows_or_one_percent_malformed_is_tolerated(good, bad):
     sec, _, _ = make(ok(facts_payload([row()] * good + [row(val=None)] * bad)))
     assert len(await sec.get_company_facts(CIK)) == good
+
+
+@pytest.mark.parametrize("bad", [1, 3])
+async def test_no_readable_row_is_bad_data_and_not_an_empty_company(bad):
+    sec, _, _ = make(ok(facts_payload([row(val=None)] * bad)))
+    with pytest.raises(BadData):
+        await sec.get_company_facts(CIK)
 
 
 @pytest.mark.parametrize("good, bad", [(6, 4), (395, 5)])

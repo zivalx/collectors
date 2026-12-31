@@ -131,7 +131,7 @@ filed, in the order SEC lists them: `value` is a `Decimal`, `start` is
 `None` for a balance-sheet item, and a period filed again appears again with its
 own `filed` day. `NotFound` means SEC has no tagged figures for the number. A row
 that cannot be read is skipped and logged; more than 3 such rows that are also
-over 1% of the rows read are `BadData`. A missing older page of submissions is
+over 1% of the rows read are `BadData`, as is a list with no readable row. A missing older page of submissions is
 `Incomplete`.
 
 ## Source guard
