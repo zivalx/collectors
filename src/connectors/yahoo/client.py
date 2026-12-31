@@ -32,6 +32,7 @@ from connectors.yahoo.models import (
     QuoteBatch,
     ScreenerQuote,
     SearchHit,
+    Split,
 )
 from connectors.yahoo.units import normalize_quote_currency, value_scale
 
@@ -124,6 +125,25 @@ def _zone(name: Any) -> tuple[str, ZoneInfo]:
         return "UTC", ZoneInfo("UTC")
 
 
+def _splits(events: Any, tz: ZoneInfo) -> tuple[Split, ...]:
+    """The chart's split events, oldest first. One that cannot be read is left out."""
+    raw = events.get("splits") if isinstance(events, dict) else None
+    if not isinstance(raw, dict):
+        return ()
+    splits = []
+    for event in raw.values():
+        try:
+            numerator = _num(event["numerator"])
+            denominator = _num(event["denominator"])
+            if numerator is None or denominator is None or min(numerator, denominator) <= 0:
+                continue
+            day = datetime.fromtimestamp(event["date"], tz).date()
+        except _SHAPE_ERRORS:
+            continue
+        splits.append(Split(day=day, ratio=numerator / denominator))
+    return tuple(sorted(splits, key=lambda split: split.day))
+
+
 def _parse_chart(symbol: str, result: Any) -> _Parsed:
     meta = result.get("meta") or {}
     tz_name, tz = _zone(meta.get("exchangeTimezoneName"))
@@ -162,6 +182,7 @@ def _parse_chart(symbol: str, result: Any) -> _Parsed:
     chart = Chart(
         symbol=symbol,
         bars=bars,
+        splits=_splits(result.get("events"), tz),
         meta=ChartMeta(
             symbol=meta.get("symbol") or symbol,
             currency=currency,

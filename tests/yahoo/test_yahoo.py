@@ -28,6 +28,7 @@ from connectors.yahoo.client import (
     YahooClientConfig,
     _build_http,
 )
+from connectors.yahoo.models import Split
 from connectors.yahoo.units import (
     YIELD_SCALES,
     normalize_quote_currency,
@@ -559,3 +560,69 @@ async def test_bad_payload_off_the_chart_carries_its_source(source, call):
     with pytest.raises(BadData) as error:
         await call(y)
     assert error.value.source == source
+
+
+# --- splits ---
+
+
+def with_splits(*events):
+    data = copy.deepcopy(chart("chart_split_div"))
+    data["chart"]["result"][0]["events"] = {
+        "splits": {str(i): event for i, event in enumerate(events)}
+    }
+    return data
+
+
+def split(stamp, numerator, denominator):
+    return {"date": stamp, "numerator": numerator, "denominator": denominator}
+
+
+@pytest.mark.parametrize("numerator, denominator, ratio", [(4, 1, 4.0), (1, 8, 0.125)])
+async def test_chart_reports_splits(numerator, denominator, ratio):
+    event = split(epoch(2026, 3, 4, 14, 30), numerator, denominator)
+    y, _, _ = make(serve(with_splits(event)))
+    found = await y.get_chart("AAPL", start=date(2026, 3, 1))
+    assert found.splits == (Split(day=date(2026, 3, 4), ratio=ratio),)
+
+
+async def test_split_day_is_in_the_exchanges_zone_and_splits_are_in_order():
+    data = with_splits(split(epoch(2026, 3, 5, 2), 2, 1), split(epoch(2025, 1, 6, 15), 3, 2))
+    y, _, _ = make(serve(data))
+    found = await y.get_chart("AAPL", start=date(2025, 1, 1))
+    assert [(s.day, s.ratio) for s in found.splits] == [
+        (date(2025, 1, 6), 1.5),
+        (date(2026, 3, 4), 2.0),
+    ]
+
+
+async def test_chart_without_events_has_no_splits():
+    y, _, _ = make(serve(chart("chart_split_div")))
+    assert (await y.get_chart("AAPL", start=date(2026, 3, 1))).splits == ()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "4:1",
+        {"numerator": 4, "denominator": 1},
+        split(1772634600, 4, 0),
+        split(1772634600, 0, 1),
+        split(1772634600, -4, 1),
+        split(1772634600, "x", 1),
+        split(10**20, 4, 1),
+    ],
+)
+async def test_malformed_split_is_skipped(bad):
+    y, _, _ = make(serve(with_splits(bad, split(epoch(2026, 3, 4, 14, 30), 4, 1))))
+    found = await y.get_chart("AAPL", start=date(2026, 3, 1))
+    assert [s.ratio for s in found.splits] == [4.0]
+    assert len(found.bars) == 3
+
+
+@pytest.mark.parametrize("events", [[], "none", {"splits": []}, {"dividends": {}}])
+async def test_odd_events_block_leaves_the_chart_usable(events):
+    data = copy.deepcopy(chart("chart_split_div"))
+    data["chart"]["result"][0]["events"] = events
+    y, _, _ = make(serve(data))
+    found = await y.get_chart("AAPL", start=date(2026, 3, 1))
+    assert found.splits == () and len(found.bars) == 3

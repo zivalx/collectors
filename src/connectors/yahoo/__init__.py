@@ -12,6 +12,7 @@ from connectors.yahoo.models import (
     QuoteBatch,
     ScreenerQuote,
     SearchHit,
+    Split,
 )
 from connectors.yahoo.units import (
     YIELD_SCALES,
@@ -33,6 +34,7 @@ __all__ = [
     "QuoteBatch",
     "ScreenerQuote",
     "SearchHit",
+    "Split",
     "YIELD_SCALES",
     "normalize_quote_currency",
     "value_scale",

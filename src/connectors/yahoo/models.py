@@ -39,10 +39,17 @@ class ChartMeta(_Record):
     regular_market_time: datetime | None
 
 
+class Split(_Record):
+    day: date  # in the exchange's time zone
+    ratio: float  # new shares for each old one: 2:1 is 2.0, 1:8 is 0.125
+
+
 class Chart(_Record):
     symbol: str
     meta: ChartMeta
     bars: list[Bar]
+    # Asked for, and so reported, only when the chart is read from a `start` day.
+    splits: tuple[Split, ...] = ()
 
 
 class Quote(_Record):
