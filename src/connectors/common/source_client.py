@@ -274,12 +274,29 @@ class SourceClient:
         await self.get_json(url, validate_json=validate_json, **kw)
         return parsed[0] if parsed else None
 
+    async def get_parsed_in_thread(self, url: str, parse: Callable[[bytes], T]) -> T:
+        """GET and `parse` the body in a worker thread, inside the attempt.
+
+        For large payloads, or a decoder of the caller's own. Errors count as
+        `get_parsed`'s do: what a body of the wrong shape makes `parse` raise is
+        `BadData`.
+        """
+
+        def check(response: httpx.Response) -> T:
+            try:
+                return parse(response.content)
+            except _SHAPE_ERRORS:
+                raise BadData(f"{self.source}: unexpected payload", source=self.source) from None
+
+        return await self._call("GET", url, check, in_thread=True)
+
     async def _call(
         self,
         method: str,
         url: str,
         check: Callable[[httpx.Response], T],
         *,
+        in_thread: bool = False,
         pass_statuses: Collection[int] = (),
         expect_json: bool = False,
         **send: Any,
@@ -298,7 +315,7 @@ class SourceClient:
                     response = await self._send(method, url, host, key, attempt, send)
                     if response.status_code not in pass_statuses:
                         self._classify(response, expect_json)
-                    return self._checked(check, response)
+                    return await self._checked(check, response, in_thread)
                 except RETRYABLE as error:
                     wait = self._back_off(key, error, attempt)
                     if wait is None:
@@ -364,14 +381,19 @@ class SourceClient:
         if error is not None:
             raise error from None
 
-    def _checked(
-        self, check: Callable[[httpx.Response], T], response: httpx.Response
+    async def _checked(
+        self,
+        check: Callable[[httpx.Response], T],
+        response: httpx.Response,
+        in_thread: bool,
     ) -> T:
         """Run the caller's checks, masking and unchaining what they raise.
 
         A `RateLimited` that names no wait takes the response's own.
         """
         try:
+            if in_thread:
+                return await asyncio.to_thread(check, response)
             return check(response)
         except SourceError as error:
             error.args = tuple(redact(arg, self._secrets) for arg in error.args)

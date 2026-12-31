@@ -1,6 +1,7 @@
 """Records the SEC connector returns."""
 
-from datetime import date
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
@@ -52,3 +53,36 @@ class FilingSummary(_Record):
     filed: date | None
     description: str
     accession_no: str
+
+
+class Fact(_Record):
+    """One figure of a company as one filing reports it."""
+
+    taxonomy: str
+    tag: str
+    unit: str
+    start: date | None  # None for a balance-sheet item
+    end: date
+    value: Decimal
+    accession_no: str
+    form: str
+    filed: date
+
+
+class FilingRow(_Record):
+    accession_no: str
+    form: str
+    filed: date
+    accepted_at: datetime | None
+    period_end: date | None
+
+
+class CompanyRecord(_Record):
+    cik: int
+    name: str
+    sic: str | None
+    sic_description: str | None
+    fiscal_year_end: str | None  # "MMDD"
+    entity_type: str | None
+    tickers: tuple[str, ...]
+    filings: tuple[FilingRow, ...]

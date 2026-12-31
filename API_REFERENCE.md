@@ -5,10 +5,10 @@ This guide shows how to use the connectors library **programmatically** from you
 ## Installation
 
 ```bash
-pip install "connectors @ git+https://github.com/zivalx/collectors@v0.2.1"
+pip install "connectors @ git+https://github.com/zivalx/collectors@v0.3.0"
 
 # with extras
-pip install "connectors[reddit,yahoo-bulk,sec,congress] @ git+https://github.com/zivalx/collectors@v0.2.1"
+pip install "connectors[reddit,yahoo-bulk,sec,congress] @ git+https://github.com/zivalx/collectors@v0.3.0"
 ```
 
 ```bash
@@ -423,6 +423,7 @@ the README "Source guard" section.
 | `.request` / `.get` / `.post` | `await request(method, url, *, params, headers, data, content, pass_statuses=(), expect_json=False, validate=None) -> httpx.Response` |
 | `.get_json` | `await get_json(url, *, validate_json=None, validate=None, **request_kwargs)` |
 | `.get_parsed` | `await get_parsed(url, parse, **kwargs)`; wrong-shape errors from `parse` become `BadData` |
+| `.get_parsed_in_thread` | `await get_parsed_in_thread(url, parse)`: like `get_parsed`, but `parse` gets the body bytes in a worker thread |
 | `.with_source` | `with_source(source) -> SourceClient`: the same connections and pacing under another source name and breaker; close only the original |
 | others | `add_secret(secret)`, `pause(url, seconds)`, `cookies`, `await aclose()`, `async with` |
 | `RetryPolicy` | `max_attempts=3, base_delay=1.0, max_delay=30.0, jitter=0.2, max_retry_after=120.0` |
@@ -448,7 +449,7 @@ Clients take an optional config (required where there is a key or identity) and
 
 | Client | Config (main fields) | Methods |
 |---|---|---|
-| `yahoo.YahooClient` | `YahooClientConfig`: rps 2, `max_concurrency=4` | `get_chart(symbol, *, start, end, range_, interval="1d")`, `get_quote(symbol)`, `get_quotes(symbols)`, `get_fx_rate(currency)`, `get_fx_history(currency, start, end)`, `search(query, limit=10)`, `screener(scr_id, count=100)` |
+| `yahoo.YahooClient` | `YahooClientConfig`: rps 2, `max_concurrency=4` | `get_chart(symbol, *, start, end, range_, interval="1d")`, `get_quote(symbol)`, `get_quotes(symbols)`, `get_fx_rate(currency)`, `get_fx_history(currency, start, end)`, `search(query, limit=10)`, `screener(scr_id, count=100)`. `Chart.splits` is filled only with `start=` |
 | `yahoo.download_closes` | extra `yahoo-bulk` | `download_closes(symbols, *, period="1y", chunk_size=100)` |
 | `coingecko.CoinGeckoClient` | rps 0.5 | `get_prices(coin_ids, vs_currency="usd")`, `get_price(coin_id)` |
 | `polygon.PolygonClient` | `api_key`, rps 5/60 | `get_previous_close(symbol)`, `get_snapshot(symbol)`, `get_movers("gainers"\|"losers")`; a `"DELAYED"` answer is data like `"OK"` |
@@ -458,7 +459,7 @@ Clients take an optional config (required where there is a key or identity) and
 | `fear_greed.CnnFearGreedClient`, `AlternativeMeClient` | rps 1 | `get_index()` |
 | `sp500.fetch_sp500_constituents` | | `await fetch_sp500_constituents(*, http=None, user_agent=...)`; `Incomplete` under 450 rows |
 | `marketaux.MarketauxClient` | `api_token`, rps 1 | `get_news(*, language="en", filter_entities=True, limit=50, symbols=None, published_after=None)` |
-| `sec.SecClient` | `identity="Name email"`, rps 4 (max 10) | `get_company_tickers()`, `search_filings(forms, start, end, *, query=None, max_pages=30)`, `search_form4_filings(start, end)` (a list that EDGAR may cap, with a warning logged; `search_filings` gives `EftsResult.truncated`), `fetch_form4_xml(ref)`; parse with `sec.parse_form4` |
+| `sec.SecClient` | `identity="Name email"`, rps 4 (max 10) | `get_company_tickers()`, `search_filings(forms, start, end, *, query=None, max_pages=30)`, `search_form4_filings(start, end)` (a list that EDGAR may cap, with a warning logged; `search_filings` gives `EftsResult.truncated`), `fetch_form4_xml(ref)`; parse with `sec.parse_form4`; `get_company_facts(cik, tags=None)`, `get_submissions(cik, *, older=False)` (source `sec_data`) |
 | `sec.recent_filings` | extra `sec` | `await recent_filings(symbol, *, identity, limit=20)` |
 | `congress.HouseClient` | `HouseClient(congress_http("house", user_agent=user_agent(identity)))` (`user_agent(identity, app="connectors/0.2")`); extra `congress` | `fetch_index(year, *, etag=None, last_modified=None)`, `fetch_ptr(url)` |
 | `congress.SenateSession` | `SenateSession(congress_http("senate", user_agent=...))` | `accept_agreement()`, `search_ptrs(start, end=None)`, `fetch_report(url)`, `fetch_ptr(ref)` |

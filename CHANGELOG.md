@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-31
+
+### Added
+
+- `SecClient.get_company_facts(cik, tags=None)`: the company's figures from SEC
+  `companyfacts` as `Fact` records, values as `Decimal`.
+- `SecClient.get_submissions(cik, older=False)`: SIC code, year end, tickers and
+  filing list as a `CompanyRecord`; `older=True` also reads the older pages.
+- Both report to the source `sec_data`, with its own breaker and the SEC pace.
+  Apps' health pages will show the new name.
+- Yahoo: `Chart.splits`, a tuple of `Split(day, ratio)`, filled when the chart is
+  read with `start=`.
+- `SourceClient.get_parsed_in_thread(url, parse)`: like `get_parsed`, with the
+  body bytes parsed in a worker thread.
+
 ## [0.2.1] - 2026-12-26
 
 ### Fixed

@@ -1,0 +1,23 @@
+{
+ "cik": "0001234567",
+ "name": "Example Widgets Inc.",
+ "entityType": "operating",
+ "sic": "3571",
+ "sicDescription": "Electronic Computers",
+ "fiscalYearEnd": "0925",
+ "tickers": ["EXWI", "EXWIP"],
+ "exchanges": ["Nasdaq", "Nasdaq"],
+ "filings": {
+  "recent": {
+   "accessionNumber": ["0001234567-25-000079", "0001234567-25-000070"],
+   "filingDate": ["2025-10-31", "2025-09-02"],
+   "reportDate": ["2025-09-27", ""],
+   "acceptanceDateTime": ["2025-10-31T06:01:26.000Z", ""],
+   "form": ["10-K", "8-K"],
+   "primaryDocument": ["a.htm", "b.htm"]
+  },
+  "files": [
+   {"name": "CIK0001234567-submissions-001.json", "filingCount": 1, "filingFrom": "2014-01-02", "filingTo": "2015-05-01"}
+  ]
+ }
+}

@@ -49,10 +49,10 @@ posts = await collect_for_user(["python", "programming"])
 Pin a release tag:
 
 ```bash
-pip install "connectors @ git+https://github.com/zivalx/collectors@v0.2.1"
+pip install "connectors @ git+https://github.com/zivalx/collectors@v0.3.0"
 
 # with extras
-pip install "connectors[reddit,yahoo-bulk,sec,congress] @ git+https://github.com/zivalx/collectors@v0.2.1"
+pip install "connectors[reddit,yahoo-bulk,sec,congress] @ git+https://github.com/zivalx/collectors@v0.3.0"
 ```
 
 ```bash
@@ -95,7 +95,7 @@ do not appear there, and their unclassified `DataFetchError`s have no `.source`.
 | `exchangerate` | `ExchangeRateClient` | `exchangerate` | |
 | `fear_greed` | `CnnFearGreedClient`, `AlternativeMeClient` | `cnn_fear_greed`, `alternative_me` | |
 | `sp500` | `fetch_sp500_constituents` | `wikipedia` | |
-| `sec` | `SecClient`; `recent_filings` | `sec` | `sec` (`recent_filings` only) |
+| `sec` | `SecClient`; `recent_filings` | `sec`, `sec_data` | `sec` (`recent_filings` only) |
 | `congress` | `HouseClient`, `SenateSession` | `congress_house`, `congress_senate` | `congress` (House PDFs) |
 
 `connectors[all]` installs every extra. The market, reference, filing and archive
@@ -108,6 +108,31 @@ async with YahooClient() as yahoo:
     batch = await yahoo.get_quotes(["AAPL", "TEVA.TA", "^TNX"])
     print(batch.quotes, batch.failures)  # failures: symbol -> error class name
 ```
+
+`get_chart(symbol, start=day)` also reports `Chart.splits` (`day` in the
+exchange's zone, `ratio` 2.0 for 2:1, 0.125 for 1:8), as Yahoo lists them: some
+spin-offs appear as odd ratios. Only the splits of the requested window are
+there: leave `end` open to get every later split. A chart read with `range_=`
+has none.
+
+### SEC company data
+
+```python
+from connectors.sec import SecClient, SecClientConfig
+
+async with SecClient(SecClientConfig(identity=identity)) as sec:  # "Name email"
+    facts = await sec.get_company_facts(320193, {"Assets", "EarningsPerShareDiluted"})
+    company = await sec.get_submissions(320193, older=True)
+```
+
+Both need an identity and report to the source `sec_data`. `tags` picks tag
+names in every taxonomy; without it every figure is returned. Figures are as
+filed, in the order SEC lists them: `value` is a `Decimal`, `start` is
+`None` for a balance-sheet item, and a period filed again appears again with its
+own `filed` day. `NotFound` means SEC has no tagged figures for the number. A row
+that cannot be read is skipped and logged; more than 3 such rows that are also
+over 1% of the rows read are `BadData`, as is a list with no readable row. A missing older page of submissions is
+`Incomplete`.
 
 ## Source guard
 
@@ -155,7 +180,8 @@ async with SourceClient(
         print(error.source, type(error).__name__, error.retry_after)
 ```
 
-`request`, `get`, `post`, `get_json` and `get_parsed` share one retry loop
+`request`, `get`, `post`, `get_json`, `get_parsed` and `get_parsed_in_thread`
+(a large body, parsed from bytes off the event loop) share one retry loop
 (`RetryPolicy`: 3 attempts, 1 s doubling to 30 s, 20% jitter). Only
 `RateLimited` and `SourceDown` are retried. A `Retry-After` or host pause above
 `max_retry_after` (120 s) is not waited out. Only a `RateLimited` pauses the host

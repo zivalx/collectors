@@ -129,6 +129,27 @@ async def test_efts_requires_identity():
     assert seen == []
 
 
+@pytest.mark.parametrize(
+    "identity",
+    [
+        "Jane Doe\njane@example.com",
+        "Jane Doe\r\njane@example.com",
+        "Jane\tDoe jane@example.com",
+        "Jane Doe\x00 jane@example.com",
+    ],
+)
+def test_identity_with_control_characters_is_rejected_at_build(identity):
+    with pytest.raises(InvalidConfigError, match="control characters") as caught:
+        SecClient(SecClientConfig(identity=identity))
+    assert "Jane" not in str(caught.value) and "example.com" not in str(caught.value)
+
+
+@pytest.mark.parametrize("identity", [None, "", " \n ", "Jane Doe jane@example.com\n"])
+async def test_missing_identity_or_outer_newline_still_builds(identity):
+    async with SecClient(SecClientConfig(identity=identity)):
+        pass
+
+
 def test_rate_above_ten_rejected():
     with pytest.raises(InvalidConfigError):
         SecClient(SecClientConfig(identity="x", requests_per_second=11))
