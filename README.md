@@ -111,7 +111,9 @@ async with YahooClient() as yahoo:
 
 `get_chart(symbol, start=day)` also reports `Chart.splits` (`day` in the
 exchange's zone, `ratio` 2.0 for 2:1, 0.125 for 1:8), as Yahoo lists them: some
-spin-offs appear as odd ratios. A chart read with `range_=` has none.
+spin-offs appear as odd ratios. Only the splits of the requested window are
+there: leave `end` open to get every later split. A chart read with `range_=`
+has none.
 
 ### SEC company data
 
@@ -128,7 +130,9 @@ names in every taxonomy; without it every figure is returned. Figures are as
 filed, in the order SEC lists them: `value` is a `Decimal`, `start` is
 `None` for a balance-sheet item, and a period filed again appears again with its
 own `filed` day. `NotFound` means SEC has no tagged figures for the number. A row
-that cannot be read is skipped and logged; over 1% of them is `BadData`.
+that cannot be read is skipped and logged; more than 3 such rows that are also
+over 1% of the rows read are `BadData`. A missing older page of submissions is
+`Incomplete`.
 
 ## Source guard
 

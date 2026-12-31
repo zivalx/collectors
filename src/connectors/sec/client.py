@@ -5,6 +5,7 @@ under 10 requests per second. SEC answers 403 when that rate is exceeded.
 """
 
 import logging
+import unicodedata
 from collections.abc import Callable, Collection, Sequence
 from datetime import date
 from typing import Any, TypeVar
@@ -14,13 +15,20 @@ from pydantic import Field
 
 from connectors.common.completeness import expect
 from connectors.common.config import BaseClientConfig
-from connectors.common.exceptions import BadData, InvalidConfigError, RateLimited
+from connectors.common.exceptions import (
+    BadData,
+    Incomplete,
+    InvalidConfigError,
+    NotFound,
+    RateLimited,
+)
 from connectors.common.source_client import RetryPolicy, SourceClient
 from connectors.sec.facts import (
     DATA_SOURCE,
     parse_company_facts,
     parse_filing_page,
     parse_submissions,
+    tag_set,
 )
 from connectors.sec.models import (
     ARCHIVES,
@@ -150,6 +158,10 @@ class SecClient:
             raise InvalidConfigError(
                 f"SEC fair access allows at most {MAX_PER_SECOND:g} requests per second"
             )
+        # It is sent as a header. The message must not repeat it: it names a person.
+        identity = (config.identity or "").strip()
+        if any(unicodedata.category(char) == "Cc" for char in identity):
+            raise InvalidConfigError("the EDGAR identity has control characters")
         self.config = config
         self._owns_http = http is None
         self._http = _build_http(config) if http is None else http
@@ -247,21 +259,35 @@ class SecClient:
         `NotFound` means SEC has no tagged figures for this number.
         """
         self._require_identity()
+        wanted = tag_set(tags)  # before the request: a wrong argument is not bad data
         return await self._read(
-            FACTS_URL.format(cik=cik), lambda content: parse_company_facts(content, tags)
+            FACTS_URL.format(cik=cik), lambda content: parse_company_facts(content, wanted)
         )
 
     async def get_submissions(self, cik: int, *, older: bool = False) -> CompanyRecord:
-        """The company and its recent filings; with `older`, the earlier pages too."""
+        """The company and its recent filings; with `older`, the earlier pages too.
+
+        `NotFound` means SEC has no such company; an older page that is missing
+        is `Incomplete`.
+        """
         self._require_identity()
         record, pages = await self._read(
-            SUBMISSIONS_URL.format(name=f"CIK{cik:010d}.json"), parse_submissions
+            SUBMISSIONS_URL.format(name=f"CIK{cik:010d}.json"),
+            lambda content: parse_submissions(content, older),
         )
         if not older:
             return record
         filings = list(record.filings)
-        for name in pages:
-            filings += await self._read(SUBMISSIONS_URL.format(name=name), parse_filing_page)
+        for read, name in enumerate(pages):
+            try:
+                filings += await self._read(SUBMISSIONS_URL.format(name=name), parse_filing_page)
+            except NotFound:
+                raise Incomplete(
+                    f"{DATA_SOURCE}: an older page of filings is missing",
+                    got=read,
+                    required=len(pages),
+                    source=DATA_SOURCE,
+                ) from None
         return record.model_copy(update={"filings": tuple(filings)})
 
     async def _read(self, url: str, parse: Callable[[bytes], T]) -> T:

@@ -10,7 +10,13 @@ import httpx
 import pytest
 
 from connectors.common import source_statuses
-from connectors.common.exceptions import BadData, InvalidConfigError, NotFound, RateLimited
+from connectors.common.exceptions import (
+    BadData,
+    Incomplete,
+    InvalidConfigError,
+    NotFound,
+    RateLimited,
+)
 from connectors.sec import CompanyRecord, Fact, FilingRow
 from connectors.sec import client as sec_client
 from tests.sec.test_sec_client import make, ok, tickers_payload
@@ -168,12 +174,30 @@ async def test_one_malformed_fact_is_skipped_and_logged_once(bad, caplog):
     assert skipped_lines(caplog) == ["source_skipped_rows source=sec_data count=1"]
 
 
-async def test_one_percent_malformed_passes_and_more_is_bad_data():
-    sec, _, _ = make(ok(facts_payload([row()] * 99 + [row(val=None)])))
-    assert len(await sec.get_company_facts(CIK)) == 99
-    sec, _, _ = make(ok(facts_payload([row()] * 98 + [row(val=None)] * 2)))
-    with pytest.raises(BadData, match="2 of 100"):
+@pytest.mark.parametrize("good, bad", [(7, 3), (0, 3), (396, 4)])
+async def test_three_rows_or_one_percent_malformed_is_tolerated(good, bad):
+    sec, _, _ = make(ok(facts_payload([row()] * good + [row(val=None)] * bad)))
+    assert len(await sec.get_company_facts(CIK)) == good
+
+
+@pytest.mark.parametrize("good, bad", [(6, 4), (395, 5)])
+async def test_over_three_and_over_one_percent_malformed_is_bad_data(good, bad):
+    sec, _, _ = make(ok(facts_payload([row()] * good + [row(val=None)] * bad)))
+    with pytest.raises(BadData, match=f"{bad} of {good + bad}"):
         await sec.get_company_facts(CIK)
+
+
+@pytest.mark.parametrize("tags", ["Assets", b"Assets"])
+async def test_tags_as_one_string_is_a_type_error(tags):
+    sec, seen, _ = make(body("companyfacts_small"))
+    with pytest.raises(TypeError, match="tags"):
+        await sec.get_company_facts(CIK, tags)
+    assert seen == []
+
+
+async def test_tags_may_be_any_iterable_of_names():
+    sec, _, _ = make(body("companyfacts_small"))
+    assert len(await sec.get_company_facts(CIK, (t for t in ["Assets"]))) == 2
 
 
 # --- submissions ---
@@ -279,6 +303,34 @@ async def test_older_page_with_a_strange_name_is_bad_data(name):
     assert len(seen) == 1
 
 
+@pytest.mark.parametrize("files", [[{"name": "../secret.json"}], [{}], "odd"])
+async def test_older_page_names_are_not_read_without_older(files):
+    data = fixture_json("sec/submissions_small.json")
+    data["filings"]["files"] = files
+    sec, _, _ = make(ok(data))
+    assert len((await sec.get_submissions(CIK)).filings) == 2
+
+
+async def test_missing_older_page_is_incomplete_not_not_found():
+    def handler(request):
+        if "-submissions-" in request.url.path:
+            return httpx.Response(404)
+        return submissions(request)
+
+    sec, seen, _ = make(handler)
+    with pytest.raises(Incomplete) as caught:
+        await sec.get_submissions(CIK, older=True)
+    assert not isinstance(caught.value, NotFound)
+    assert caught.value.source == "sec_data" and len(seen) == 2
+    assert (caught.value.got, caught.value.required) == (0, 1)
+
+
+async def test_missing_company_submissions_stay_not_found():
+    sec, _, _ = make(lambda r: httpx.Response(404))
+    with pytest.raises(NotFound):
+        await sec.get_submissions(CIK, older=True)
+
+
 async def test_one_malformed_filing_is_skipped_and_logged_once(caplog):
     columns = {
         "accessionNumber": ["a"] * 200,
@@ -294,7 +346,7 @@ async def test_one_malformed_filing_is_skipped_and_logged_once(caplog):
         assert len((await sec.get_submissions(CIK)).filings) == 199
     assert skipped_lines(caplog) == ["source_skipped_rows source=sec_data count=1"]
 
-    columns["form"] = [""] * 3 + ["8-K"] * 197
+    columns["form"] = [""] * 3 + ["8-K"] * 197  # and one bad date: 4
     sec, _, _ = make(ok(data))
     with pytest.raises(BadData, match="4 of 200"):
         await sec.get_submissions(CIK)

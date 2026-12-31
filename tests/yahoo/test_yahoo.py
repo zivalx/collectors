@@ -2,6 +2,7 @@
 
 import asyncio
 import copy
+import logging
 from datetime import date, datetime, timezone
 
 import httpx
@@ -626,3 +627,27 @@ async def test_odd_events_block_leaves_the_chart_usable(events):
     y, _, _ = make(serve(data))
     found = await y.get_chart("AAPL", start=date(2026, 3, 1))
     assert found.splits == () and len(found.bars) == 3
+
+
+def skipped_split_lines(caplog):
+    return [r.getMessage() for r in caplog.records if "source_skipped_splits" in r.getMessage()]
+
+
+async def test_skipped_splits_are_counted_in_one_log_line(caplog):
+    data = with_splits(
+        "secret-payload",
+        split(1772634600, 4, 0),
+        split(epoch(2026, 3, 4, 14, 30), 4, 1),
+    )
+    y, _, _ = make(serve(data))
+    with caplog.at_level(logging.INFO):
+        await y.get_chart("AAPL", start=date(2026, 3, 1))
+    assert skipped_split_lines(caplog) == ["source_skipped_splits source=yahoo count=2"]
+    assert "secret-payload" not in caplog.text
+
+
+async def test_readable_splits_log_nothing(caplog):
+    y, _, _ = make(serve(with_splits(split(epoch(2026, 3, 4, 14, 30), 4, 1))))
+    with caplog.at_level(logging.INFO):
+        await y.get_chart("AAPL", start=date(2026, 3, 1))
+    assert skipped_split_lines(caplog) == []

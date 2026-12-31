@@ -1,6 +1,7 @@
 """The one module that knows the Yahoo Finance hostnames and payloads."""
 
 import asyncio
+import logging
 import math
 import time
 from collections.abc import Sequence
@@ -35,6 +36,8 @@ from connectors.yahoo.models import (
     Split,
 )
 from connectors.yahoo.units import normalize_quote_currency, value_scale
+
+logger = logging.getLogger(__name__)
 
 SOURCE = "yahoo"  # everything read from the chart endpoint
 # Their own breakers: a refusal there must not cool down charts, quotes and FX.
@@ -130,7 +133,7 @@ def _splits(events: Any, tz: ZoneInfo) -> tuple[Split, ...]:
     raw = events.get("splits") if isinstance(events, dict) else None
     if not isinstance(raw, dict):
         return ()
-    splits = []
+    splits: list[Split] = []
     for event in raw.values():
         try:
             numerator = _num(event["numerator"])
@@ -141,6 +144,9 @@ def _splits(events: Any, tz: ZoneInfo) -> tuple[Split, ...]:
         except _SHAPE_ERRORS:
             continue
         splits.append(Split(day=day, ratio=numerator / denominator))
+    skipped = len(raw) - len(splits)
+    if skipped:
+        logger.info("source_skipped_splits source=%s count=%d", SOURCE, skipped)
     return tuple(sorted(splits, key=lambda split: split.day))
 
 

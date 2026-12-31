@@ -2,7 +2,8 @@
 
 The parsers take the response bytes, so JSON decoding can run off the event loop and
 numbers stay `Decimal`, exactly as sent. A payload of the wrong shape raises one of the
-usual shape errors. A row that cannot be read is skipped, unless over 1% of them cannot.
+usual shape errors. A row that cannot be read is skipped. Over 3 of them that are also
+over 1% of the rows read are `BadData`.
 """
 
 import json
@@ -22,6 +23,7 @@ T = TypeVar("T")
 
 DATA_SOURCE = "sec_data"
 MAX_MALFORMED = 0.01
+ALWAYS_TOLERATED = 3  # so that a short list does not fail on one bad row
 _FILING_COLUMNS = (
     "accessionNumber",
     "form",
@@ -64,7 +66,7 @@ def _read_rows(rows: Iterable[Any], read: Callable[[Any], T]) -> list[T]:
         except (AttributeError, KeyError, TypeError, ValueError):
             pass
     malformed = total - len(good)
-    if malformed > total * MAX_MALFORMED:
+    if malformed > max(ALWAYS_TOLERATED, total * MAX_MALFORMED):
         raise BadData(
             f"{DATA_SOURCE}: {malformed} of {total} rows are malformed", source=DATA_SOURCE
         )
@@ -92,9 +94,16 @@ def _fact(item: tuple[str, str, str, Any]) -> Fact:
     )
 
 
+def tag_set(tags: Collection[str] | None) -> frozenset[str] | None:
+    """`tags` as a set. One string is refused: it would be read letter by letter."""
+    if isinstance(tags, (str, bytes)):
+        raise TypeError("tags must be a collection of tag names, not one string")
+    return None if tags is None else frozenset(tags)
+
+
 def parse_company_facts(content: bytes, tags: Collection[str] | None) -> list[Fact]:
     """Every figure in the payload, or those of `tags` in any taxonomy."""
-    wanted = None if tags is None else frozenset(tags)
+    wanted = tag_set(tags)
 
     def rows() -> Iterable[tuple[str, str, str, Any]]:
         for taxonomy, by_tag in _load(content)["facts"].items():
@@ -141,11 +150,11 @@ def parse_filing_page(content: bytes) -> list[FilingRow]:
     return _filings(_load(content))
 
 
-def parse_submissions(content: bytes) -> tuple[CompanyRecord, list[str]]:
-    """The company with its recent filings, and the names of the older pages."""
+def parse_submissions(content: bytes, older: bool) -> tuple[CompanyRecord, list[str]]:
+    """The company with its recent filings, and with `older` the older pages' names."""
     data = _load(content)
     filings = data["filings"]
-    pages = [page["name"] for page in filings.get("files") or []]
+    pages = [page["name"] for page in filings.get("files") or []] if older else []
     if not all(_PAGE_NAME.fullmatch(name) for name in pages):
         raise ValueError("unexpected page name")
     tickers = data.get("tickers") or []
